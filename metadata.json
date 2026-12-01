@@ -1,0 +1,6 @@
+{
+  "name": "MotoCare - Sistem Manajemen Bengkel Motor",
+  "description": "Sistem manajemen bengkel motor modern dan responsif untuk Admin bengkel dan Pelanggan, lengkap dengan booking service, pelacakan realtime, pengingat service, dan katalog sparepart.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
