@@ -49,7 +49,7 @@ import { MyMotorcyclesView } from './components/customer/MyMotorcyclesView';
 export default function App() {
   // Global System State
   const [currentUser, setCurrentUser] = useState<User | null>(null);
-  const [activeTab, setActiveTab] = useState<string>('dashboard');
+  const [activeTab, setActiveTab] = useState<string>('landing');
 
   const [users, setUsers] = useState<User[]>([]);
   const [motorcycles, setMotorcycles] = useState<Motorcycle[]>([]);
@@ -106,6 +106,8 @@ export default function App() {
 
   useEffect(() => {
     refreshAll();
+    const active = workshopService.getCurrentUser();
+    setActiveTab(active ? 'dashboard' : 'landing');
   }, [refreshAll]);
 
   // Handle Booking Trigger (Redirects non-registered visitors to register first)
@@ -139,31 +141,12 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  // Quick switch between users (e.g. Owner <-> Admin <-> Teknisi <-> Kasir <-> Pelanggan <-> Tamu)
-  const handleSwitchUser = (userId: string | null) => {
-    if (!userId) {
-      // Guest / Landing Page mode
-      workshopService.setCurrentUser(null);
-      setCurrentUser(null);
-      setActiveTab('landing');
-      refreshAll();
-      return;
-    }
-
-    const targetUser = users.find((u) => u.id === userId);
-    if (targetUser) {
-      workshopService.setCurrentUser(targetUser);
-      setCurrentUser(targetUser);
-      setActiveTab('dashboard');
-      refreshAll();
-    }
-  };
-
-  // Reset to default dataset
-  const handleResetData = () => {
-    workshopService.resetAllData();
+  // Logout cleanly back to public landing page
+  const handleLogout = () => {
+    workshopService.setCurrentUser(null);
+    setCurrentUser(null);
+    setActiveTab('landing');
     refreshAll();
-    setActiveTab('dashboard');
   };
 
   // Open invoice modal
@@ -211,8 +194,7 @@ export default function App() {
           setAuthPurpose(purpose);
           setIsAuthOpen(true);
         }}
-        onSwitchUser={handleSwitchUser}
-        onResetData={handleResetData}
+        onLogout={handleLogout}
         pendingBookingsCount={pendingBookingsCount}
         inProgressJobsCount={inProgressJobsCount}
         dueRemindersCount={dueRemindersCount}
@@ -234,6 +216,7 @@ export default function App() {
               setIsAuthOpen(true);
             }}
             isLoggedIn={currentUser?.role === 'customer'}
+            hasActiveSession={Boolean(currentUser)}
             onNavigateToCatalog={() => setActiveTab('catalog')}
             onOpenInvoice={handleOpenInvoice}
           />
@@ -318,7 +301,6 @@ export default function App() {
               <AdminUserManager
                 users={users}
                 onRefresh={refreshAll}
-                onSwitchUser={handleSwitchUser}
               />
             )}
 
@@ -476,11 +458,7 @@ export default function App() {
             </button>
             <span className="text-zinc-300">·</span>
             <span className="text-zinc-600 font-medium">
-              Multi-Role: Owner, Admin, Teknisi, Kasir, Pelanggan
-            </span>
-            <span className="text-zinc-300">·</span>
-            <span className="text-zinc-500 font-mono">
-              Ready for Firebase / Supabase
+              Sistem Manajemen Bengkel Motor Terpadu
             </span>
           </div>
         </div>

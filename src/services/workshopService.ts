@@ -87,6 +87,12 @@ class WorkshopService {
 
     // Seed bookings for tomorrow so that tomorrow's date demonstrates a FULL RED queue (Limit 5/5)
     this.ensureTomorrowIsFull();
+
+    // Clear stale auto-logged-in demo session once when migrating to fixed login flow
+    if (!localStorage.getItem('pbhtech_fixed_auth_v1')) {
+      localStorage.removeItem(STORAGE_KEYS.ACTIVE_USER);
+      localStorage.setItem('pbhtech_fixed_auth_v1', 'true');
+    }
   }
 
   // Helper to ensure tomorrow has 5 bookings for live preview of full red date
@@ -141,12 +147,6 @@ class WorkshopService {
     this.set(STORAGE_KEYS.JOBS, INITIAL_SERVICE_JOBS);
     this.set(STORAGE_KEYS.QUEUE_LIMIT, 5);
     this.ensureTomorrowIsFull();
-
-    // Keep active user or default to admin
-    const currentUser = this.getCurrentUser();
-    if (!currentUser) {
-      this.setCurrentUser(INITIAL_USERS[0]);
-    }
   }
 
   // --- DAILY QUEUE LIMIT & DATE CAPACITY ---
@@ -195,27 +195,42 @@ class WorkshopService {
   }
 
   public getCurrentUser(): User | null {
-    const user = this.get<User | null>(STORAGE_KEYS.ACTIVE_USER, null);
-    if (user) return user;
-    // Default to initial admin if null for seamless review
-    return INITIAL_USERS[0];
+    return this.get<User | null>(STORAGE_KEYS.ACTIVE_USER, null);
   }
 
   public setCurrentUser(user: User | null): void {
     this.set(STORAGE_KEYS.ACTIVE_USER, user);
   }
 
-  public login(email: string, password?: string): User | null {
+  public login(
+    email: string,
+    password: string,
+    expectedRole?: 'owner' | 'admin' | 'teknisi' | 'kasir' | 'customer'
+  ): User | null {
     const users = this.getUsers();
-    const user = users.find((u) => u.email.toLowerCase() === email.toLowerCase());
-    if (user) {
-      if (password && user.password && user.password !== password) {
-        return null; // Invalid password
-      }
-      this.setCurrentUser(user);
-      return user;
+    const cleanEmail = email.trim().toLowerCase();
+    const user = users.find((u) => u.email.toLowerCase() === cleanEmail);
+    if (!user) return null;
+
+    if (!password || user.password !== password) {
+      return null;
     }
-    return null;
+
+    if (expectedRole && user.role !== expectedRole) {
+      const roleLabels: Record<string, string> = {
+        owner: 'Owner',
+        admin: 'Admin',
+        teknisi: 'Teknisi',
+        kasir: 'Kasir',
+        customer: 'Pelanggan',
+      };
+      throw new Error(
+        `Akun ini terdaftar sebagai ${roleLabels[user.role] || user.role}, bukan ${roleLabels[expectedRole] || expectedRole}. Silakan pilih peran yang sesuai.`
+      );
+    }
+
+    this.setCurrentUser(user);
+    return user;
   }
 
   public registerCustomer(params: {

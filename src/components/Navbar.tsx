@@ -5,7 +5,6 @@ import {
   Shield,
   User as UserIcon,
   LogOut,
-  RotateCcw,
   Menu,
   X,
   Bell,
@@ -16,9 +15,7 @@ import {
   ChevronDown,
   BarChart3,
   Receipt,
-  Crown,
   Globe,
-  Sparkles,
 } from 'lucide-react';
 import { User, UserRole } from '../types';
 
@@ -27,8 +24,7 @@ interface NavbarProps {
   activeTab: string;
   onSelectTab: (tab: string) => void;
   onOpenAuth: (mode?: 'login' | 'register', purpose?: 'booking' | 'general') => void;
-  onSwitchUser: (userId: string | null) => void;
-  onResetData: () => void;
+  onLogout: () => void;
   pendingBookingsCount: number;
   inProgressJobsCount: number;
   dueRemindersCount: number;
@@ -40,8 +36,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   activeTab,
   onSelectTab,
   onOpenAuth,
-  onSwitchUser,
-  onResetData,
+  onLogout,
   pendingBookingsCount,
   inProgressJobsCount,
   dueRemindersCount,
@@ -172,120 +167,6 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   return (
     <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-zinc-200">
-      {/* Top Bar: Multi-Role Simulator Strip */}
-      <div className="bg-zinc-100/90 border-b border-zinc-200/90 px-4 sm:px-6 py-1.5 text-xs">
-        <div className="max-w-7xl mx-auto flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2 overflow-x-auto py-0.5 no-scrollbar">
-            <span className="text-[11px] font-semibold text-zinc-500 whitespace-nowrap">
-              Simulasi Role:
-            </span>
-            <div className="inline-flex rounded-lg bg-zinc-200/80 p-0.5 border border-zinc-200 text-xs shrink-0">
-              {/* Owner */}
-              <button
-                onClick={() => onSwitchUser('usr-owner-1')}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-all flex items-center gap-1.5 ${
-                  role === 'owner'
-                    ? 'bg-white text-zinc-950 font-bold shadow-xs'
-                    : 'text-zinc-600 hover:text-zinc-950'
-                }`}
-                title="Role Owner"
-              >
-                <Crown className="w-3 h-3 text-zinc-800" />
-                <span>Owner</span>
-              </button>
-
-              {/* Admin */}
-              <button
-                onClick={() => onSwitchUser('usr-admin-1')}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-all flex items-center gap-1.5 ${
-                  role === 'admin'
-                    ? 'bg-white text-zinc-950 font-bold shadow-xs'
-                    : 'text-zinc-600 hover:text-zinc-950'
-                }`}
-                title="Role Admin"
-              >
-                <Shield className="w-3 h-3 text-zinc-800" />
-                <span>Admin</span>
-              </button>
-
-              {/* Teknisi */}
-              <button
-                onClick={() => onSwitchUser('usr-tech-1')}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-all flex items-center gap-1.5 ${
-                  role === 'teknisi'
-                    ? 'bg-white text-zinc-950 font-bold shadow-xs'
-                    : 'text-zinc-600 hover:text-zinc-950'
-                }`}
-                title="Role Teknisi"
-              >
-                <Wrench className="w-3 h-3 text-zinc-800" />
-                <span>Teknisi</span>
-              </button>
-
-              {/* Kasir */}
-              <button
-                onClick={() => onSwitchUser('usr-cashier-1')}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-all flex items-center gap-1.5 ${
-                  role === 'kasir'
-                    ? 'bg-white text-zinc-950 font-bold shadow-xs'
-                    : 'text-zinc-600 hover:text-zinc-950'
-                }`}
-                title="Role Kasir"
-              >
-                <Receipt className="w-3 h-3 text-zinc-800" />
-                <span>Kasir</span>
-              </button>
-
-              {/* Pelanggan */}
-              <button
-                onClick={() => onSwitchUser('usr-cust-1')}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-all flex items-center gap-1.5 ${
-                  role === 'customer'
-                    ? 'bg-white text-zinc-950 font-bold shadow-xs'
-                    : 'text-zinc-600 hover:text-zinc-950'
-                }`}
-                title="Role Pelanggan"
-              >
-                <UserIcon className="w-3 h-3 text-zinc-800" />
-                <span>Pelanggan</span>
-              </button>
-
-              {/* Landing Page */}
-              <button
-                onClick={() => {
-                  onSwitchUser(null);
-                  onSelectTab('landing');
-                }}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-all flex items-center gap-1.5 ${
-                  !currentUser || activeTab === 'landing'
-                    ? 'bg-white text-zinc-950 font-bold shadow-xs'
-                    : 'text-zinc-600 hover:text-zinc-950'
-                }`}
-                title="Halaman Landing Publik"
-              >
-                <Globe className="w-3 h-3 text-zinc-800" />
-                <span>Landing Page</span>
-              </button>
-            </div>
-          </div>
-
-          <div className="flex items-center shrink-0">
-            <button
-              onClick={() => {
-                if (confirm('Kembalikan semua transaksi dan data simulasi ke kondisi demo awal?')) {
-                  onResetData();
-                }
-              }}
-              className="text-[11px] text-zinc-500 hover:text-zinc-900 flex items-center gap-1 transition-colors font-medium"
-              title="Reset dataset demo"
-            >
-              <RotateCcw className="w-3 h-3" />
-              <span className="hidden sm:inline">Reset Demo</span>
-            </button>
-          </div>
-        </div>
-      </div>
-
       {/* Main Navbar */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex items-center justify-between h-16">
@@ -405,13 +286,12 @@ export const Navbar: React.FC<NavbarProps> = ({
                       <button
                         onClick={() => {
                           setIsUserMenuOpen(false);
-                          onSwitchUser(null);
-                          onSelectTab('landing');
+                          onLogout();
                         }}
-                        className="w-full text-left px-3 py-2 rounded-lg text-zinc-700 hover:bg-zinc-100 flex items-center gap-2"
+                        className="w-full text-left px-3 py-2 rounded-lg text-rose-600 hover:bg-rose-50 flex items-center gap-2 font-medium"
                       >
-                        <LogOut className="w-4 h-4 text-zinc-400" />
-                        <span>Keluar (Mode Tamu)</span>
+                        <LogOut className="w-4 h-4 text-rose-500" />
+                        <span>Keluar</span>
                       </button>
                     </div>
                   </div>

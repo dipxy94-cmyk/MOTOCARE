@@ -1,5 +1,13 @@
 import React, { useState } from 'react';
-import { X, Wrench, Shield, User as UserIcon, Bike, Check, ArrowRight } from 'lucide-react';
+import {
+  X,
+  User as UserIcon,
+  Bike,
+  Check,
+  ArrowRight,
+  Eye,
+  EyeOff,
+} from 'lucide-react';
 import { workshopService } from '../../services/workshopService';
 import { User } from '../../types';
 
@@ -19,11 +27,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   purpose = 'general',
 }) => {
   const [mode, setMode] = useState<'login' | 'register'>(initialMode);
+  const [showPassword, setShowPassword] = useState(false);
 
   // Sync mode if initialMode changes
   React.useEffect(() => {
     setMode(initialMode);
+    setError(null);
   }, [initialMode, isOpen]);
+
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -51,10 +62,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     try {
       const user = workshopService.login(email, password);
       if (user) {
+        setEmail('');
+        setPassword('');
         onSuccess(user);
         onClose();
       } else {
-        setError('Email atau password tidak sesuai. Coba tombol akun demo di bawah.');
+        setError('Email atau kata sandi tidak sesuai. Silakan periksa kembali.');
       }
     } catch (err: unknown) {
       if (err instanceof Error) {
@@ -62,15 +75,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       } else {
         setError('Terjadi kesalahan saat masuk.');
       }
-    }
-  };
-
-  const handleQuickLogin = (demoEmail: string, demoPass: string = 'user') => {
-    setError(null);
-    const user = workshopService.login(demoEmail, demoPass);
-    if (user) {
-      onSuccess(user);
-      onClose();
     }
   };
 
@@ -172,7 +176,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           )}
 
           {mode === 'login' ? (
-            <div className="space-y-6">
+            <div className="space-y-5">
               <form onSubmit={handleLoginSubmit} className="space-y-4">
                 <div>
                   <label className="block text-xs font-medium text-zinc-700 mb-1.5">
@@ -183,7 +187,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     required
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="contoh: budi@gmail.com"
+                    placeholder="Masukkan alamat email akun"
                     className="w-full px-3.5 py-2.5 bg-white border border-zinc-200 rounded-lg text-xs text-zinc-900 focus:outline-none focus:border-zinc-400 placeholder:text-zinc-400"
                   />
                 </div>
@@ -192,90 +196,49 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   <label className="block text-xs font-medium text-zinc-700 mb-1.5">
                     Kata Sandi (Password)
                   </label>
-                  <input
-                    type="password"
-                    required
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="••••••••"
-                    className="w-full px-3.5 py-2.5 bg-white border border-zinc-200 rounded-lg text-xs text-zinc-900 focus:outline-none focus:border-zinc-400 placeholder:text-zinc-400"
-                  />
+                  <div className="relative">
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Masukkan kata sandi"
+                      className="w-full pl-3.5 pr-10 py-2.5 bg-white border border-zinc-200 rounded-lg text-xs text-zinc-900 focus:outline-none focus:border-zinc-400 placeholder:text-zinc-400"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-zinc-400 hover:text-zinc-700"
+                      tabIndex={-1}
+                      aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Lihat kata sandi'}
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
                 </div>
 
                 <button
                   type="submit"
-                  className="w-full py-2.5 px-4 bg-zinc-900 hover:bg-zinc-800 text-white font-medium text-xs rounded-lg shadow-xs transition-colors flex items-center justify-center gap-2"
+                  className="w-full py-2.5 px-4 bg-zinc-900 hover:bg-zinc-800 text-white font-semibold text-xs rounded-lg shadow-xs transition-colors flex items-center justify-center gap-2 cursor-pointer"
                 >
-                  Masuk Sekarang
+                  <span>Masuk Sekarang</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
               </form>
 
-              {/* Demo Quick Logins */}
-              <div className="pt-4 border-t border-zinc-100 space-y-2.5">
-                <span className="block text-xs font-medium text-zinc-500 text-center">
-                  Atau Akses Cepat Akun Demo (1-Klik)
-                </span>
-                
-                <div className="grid grid-cols-1 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleQuickLogin('admin@pbhtech.id', 'admin')}
-                    className="w-full p-2.5 rounded-lg bg-zinc-50 hover:bg-zinc-100 border border-zinc-200 text-left flex items-center justify-between group transition-colors"
-                  >
-                    <div className="flex items-center gap-2.5">
-                      <div className="w-8 h-8 rounded-lg bg-zinc-900 text-white flex items-center justify-center font-bold">
-                        <Shield className="w-4 h-4" />
-                      </div>
-                      <div>
-                        <p className="text-xs font-bold text-zinc-900">Admin PBHTech (Pak Bambang)</p>
-                        <p className="text-[11px] text-zinc-500">admin@pbhtech.id · Pengelolaan Bengkel Penuh</p>
-                      </div>
-                    </div>
-                    <span className="text-xs text-zinc-400 group-hover:text-zinc-900 transition-colors">
-                      Masuk &rarr;
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => handleQuickLogin('budi@gmail.com', 'user')}
-                    className="w-full p-2.5 rounded-lg bg-zinc-50 hover:bg-zinc-100 border border-zinc-200 text-left flex items-center justify-between group transition-colors"
-                  >
-                    <div className="flex items-center gap-2.5">
-                      <div className="w-8 h-8 rounded-lg bg-zinc-200 text-zinc-800 flex items-center justify-center font-bold">
-                        <UserIcon className="w-4 h-4" />
-                      </div>
-                      <div>
-                        <p className="text-xs font-bold text-zinc-900">Pelanggan 1: Budi Santoso</p>
-                        <p className="text-[11px] text-zinc-500">budi@gmail.com · Honda Vario 160 (Sedang Dikerjakan)</p>
-                      </div>
-                    </div>
-                    <span className="text-xs text-zinc-400 group-hover:text-zinc-900 transition-colors">
-                      Masuk &rarr;
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => handleQuickLogin('dimas@gmail.com', 'user')}
-                    className="w-full p-2.5 rounded-lg bg-zinc-50 hover:bg-zinc-100 border border-zinc-200 text-left flex items-center justify-between group transition-colors"
-                  >
-                    <div className="flex items-center gap-2.5">
-                      <div className="w-8 h-8 rounded-lg bg-zinc-200 text-zinc-800 flex items-center justify-center font-bold">
-                        <Bike className="w-4 h-4" />
-                      </div>
-                      <div>
-                        <p className="text-xs font-bold text-zinc-900">Pelanggan 2: Dimas Pratama</p>
-                        <p className="text-[11px] text-zinc-500">dimas@gmail.com · Vespa Sprint S (Antrean Pit 2)</p>
-                      </div>
-                    </div>
-                    <span className="text-xs text-zinc-400 group-hover:text-zinc-900 transition-colors">
-                      Masuk &rarr;
-                    </span>
-                  </button>
-                </div>
-              </div>
+              <p className="text-center text-[11px] text-zinc-500 pt-2 border-t border-zinc-100">
+                Belum punya akun pelanggan?{' '}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('register');
+                    setError(null);
+                  }}
+                  className="font-semibold text-zinc-900 hover:underline cursor-pointer"
+                >
+                  Daftar Pelanggan Baru
+                </button>
+              </p>
             </div>
           ) : (
             /* Register Form: Data Diri & Data Motor */

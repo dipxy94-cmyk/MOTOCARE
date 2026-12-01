@@ -28,13 +28,11 @@ import { formatDateIndo } from '../../utils/formatters';
 interface AdminUserManagerProps {
   users: User[];
   onRefresh: () => void;
-  onSwitchUser?: (userId: string) => void;
 }
 
 export const AdminUserManager: React.FC<AdminUserManagerProps> = ({
   users,
   onRefresh,
-  onSwitchUser,
 }) => {
   const [roleFilter, setRoleFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -515,19 +513,11 @@ export const AdminUserManager: React.FC<AdminUserManagerProps> = ({
                   </div>
                 </div>
 
-                {/* Footer with Join Date & Quick Switch (Test Role) */}
+                {/* Footer with Join Date */}
                 <div className="pt-3 border-t border-zinc-100 flex items-center justify-between text-[11px]">
                   <span className="text-zinc-400">
                     Dibuat: {user.createdAt ? formatDateIndo(user.createdAt.split('T')[0]) : 'Baru'}
                   </span>
-                  {onSwitchUser && (
-                    <button
-                      onClick={() => onSwitchUser(user.id)}
-                      className="px-2.5 py-1 rounded-md font-semibold text-zinc-700 bg-zinc-100 hover:bg-zinc-200 transition-colors"
-                    >
-                      Login Sebagai Ini →
-                    </button>
-                  )}
                 </div>
               </div>
             );

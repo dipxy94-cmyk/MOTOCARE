@@ -37,6 +37,7 @@ interface LandingPageProps {
   onOpenBooking: (prefillServiceType?: string) => void;
   onOpenAuth: (mode?: 'login' | 'register', purpose?: 'booking' | 'general') => void;
   isLoggedIn: boolean;
+  hasActiveSession?: boolean;
   onNavigateToCatalog: () => void;
   onOpenInvoice?: (job: ServiceJob) => void;
 }
@@ -48,6 +49,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   onOpenBooking,
   onOpenAuth,
   isLoggedIn,
+  hasActiveSession = false,
   onNavigateToCatalog,
   onOpenInvoice,
 }) => {
@@ -167,19 +169,28 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <div className="flex flex-wrap items-center gap-3 pt-1">
               <button
                 onClick={() => handleBookingClick()}
-                className="px-5 py-3 rounded-xl bg-white text-zinc-950 font-bold text-xs sm:text-sm hover:bg-zinc-100 transition-all flex items-center gap-2 shadow-sm active:scale-98"
+                className="px-5 py-3 rounded-xl bg-white text-zinc-950 font-bold text-xs sm:text-sm hover:bg-zinc-100 transition-all flex items-center gap-2 shadow-sm active:scale-98 cursor-pointer"
               >
                 <Calendar className="w-4 h-4" />
                 <span>Booking Servis Online</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
 
+              {!hasActiveSession && (
+                <button
+                  onClick={() => onOpenAuth('login', 'general')}
+                  className="px-4 py-3 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-white font-semibold text-xs sm:text-sm transition-all cursor-pointer"
+                >
+                  Masuk Akun
+                </button>
+              )}
+
               <button
                 onClick={() => {
                   const elem = document.getElementById('paket-servis');
                   elem?.scrollIntoView({ behavior: 'smooth' });
                 }}
-                className="px-4 py-3 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-white font-medium text-xs sm:text-sm transition-all"
+                className="px-4 py-3 rounded-xl bg-zinc-900/60 hover:bg-zinc-800 border border-zinc-800 text-zinc-200 font-medium text-xs sm:text-sm transition-all cursor-pointer"
               >
                 Lihat Paket Servis
               </button>
