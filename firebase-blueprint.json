@@ -1,0 +1,424 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Akun pengguna sistem bengkel PBHTech (Owner, Admin, Teknisi, Kasir, Pelanggan).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "ID unik dokumen pengguna",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "description": "UID Firebase Auth pengguna jika terhubung ke Google/Firebase Auth",
+          "maxLength": 128
+        },
+        "role": {
+          "type": "string",
+          "description": "Peran pengguna dalam sistem",
+          "enum": ["owner", "admin", "teknisi", "kasir", "customer"]
+        },
+        "name": {
+          "type": "string",
+          "description": "Nama lengkap pengguna",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "phone": {
+          "type": "string",
+          "description": "Nomor telepon atau WhatsApp",
+          "maxLength": 30
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Alamat email pengguna",
+          "maxLength": 150
+        },
+        "avatar": {
+          "type": "string",
+          "description": "URL foto profil",
+          "maxLength": 500
+        },
+        "address": {
+          "type": "string",
+          "description": "Alamat domisili",
+          "maxLength": 300
+        },
+        "specialization": {
+          "type": "string",
+          "description": "Jabatan atau spesialisasi mekanik/kasir",
+          "maxLength": 150
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembuatan akun",
+          "maxLength": 64
+        }
+      },
+      "required": ["id", "role", "name", "phone", "email", "createdAt"]
+    },
+    "Motorcycle": {
+      "title": "Motorcycle",
+      "description": "Data kendaraan bermotor milik pelanggan bengkel.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "brand": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "year": {
+          "type": "number"
+        },
+        "plateNumber": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 20
+        },
+        "color": {
+          "type": "string",
+          "maxLength": 50
+        },
+        "currentKm": {
+          "type": "number"
+        },
+        "lastServiceDate": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "lastServiceKm": {
+          "type": "number"
+        }
+      },
+      "required": ["id", "userId", "brand", "model", "year", "plateNumber", "currentKm"]
+    },
+    "Sparepart": {
+      "title": "Sparepart",
+      "description": "Inventaris suku cadang dan katalog bengkel.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sku": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "Oli & Pelumas",
+            "Ban & Velg",
+            "Pengereman",
+            "CVT & Rantai",
+            "Mesin & Busi",
+            "Kelistrikan & Aki",
+            "Aksesoris"
+          ]
+        },
+        "compatibleModels": {
+          "type": "array",
+          "description": "Daftar model motor yang kompatibel"
+        },
+        "price": {
+          "type": "number"
+        },
+        "stock": {
+          "type": "number"
+        },
+        "minStock": {
+          "type": "number"
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "brand": {
+          "type": "string",
+          "maxLength": 80
+        }
+      },
+      "required": ["id", "sku", "name", "category", "compatibleModels", "price", "stock", "minStock", "imageUrl", "description"]
+    },
+    "Booking": {
+      "title": "Booking",
+      "description": "Reservasi jadwal servis pelanggan.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "bookingCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "motorcycleId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "serviceType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "complaint": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "scheduledDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "scheduledTime": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "confirmed", "rejected", "completed", "cancelled"]
+        },
+        "pitAssigned": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "mechanicName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "adminNote": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "rejectionReason": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        }
+      },
+      "required": ["id", "bookingCode", "userId", "motorcycleId", "serviceType", "complaint", "scheduledDate", "scheduledTime", "status", "createdAt"]
+    },
+    "ServiceJob": {
+      "title": "ServiceJob",
+      "description": "Work order pengerjaan servis di pit bay hingga pembayaran kasir.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "bookingId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "motorcycleId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "currentStatus": {
+          "type": "string",
+          "enum": ["Menunggu Antrean", "Sedang Dikerjakan", "Menunggu Sparepart", "Selesai", "Bisa Diambil"]
+        },
+        "statusHistory": {
+          "type": "array",
+          "description": "Riwayat perubahan status servis"
+        },
+        "partsUsed": {
+          "type": "array",
+          "description": "Daftar suku cadang yang dipakai"
+        },
+        "serviceFee": {
+          "type": "number"
+        },
+        "totalCost": {
+          "type": "number"
+        },
+        "mechanicNotes": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "bayNumber": {
+          "type": "number"
+        },
+        "mechanicName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "estimatedCompletionTime": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "isPaid": {
+          "type": "boolean"
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["Tunai", "QRIS", "Transfer Bank", "Kartu Debit"]
+        },
+        "cashierId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "cashierName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "paidAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "invoiceNumber": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "discount": {
+          "type": "number"
+        },
+        "startedAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        },
+        "completedAt": {
+          "type": "string",
+          "maxLength": 64
+        }
+      },
+      "required": ["id", "userId", "motorcycleId", "currentStatus", "statusHistory", "partsUsed", "serviceFee", "totalCost", "mechanicNotes", "startedAt"]
+    },
+    "WorkshopSettings": {
+      "title": "WorkshopSettings",
+      "description": "Pengaturan operasional bengkel termasuk batas kuota antrean harian.",
+      "type": "object",
+      "properties": {
+        "dailyQueueLimit": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "maxLength": 64
+        }
+      },
+      "required": ["dailyQueueLimit"]
+    },
+    "StaffGrant": {
+      "title": "StaffGrant",
+      "description": "Daftar otorisasi staf/admin/owner/teknisi/kasir terverifikasi.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 150
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "admin", "teknisi", "kasir"]
+        },
+        "createdAt": {
+          "type": "string",
+          "maxLength": 64
+        }
+      },
+      "required": ["uid", "email", "role", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Dokumen profil pengguna dan akun staf/pelanggan"
+    },
+    "/motorcycles/{motorcycleId}": {
+      "schema": { "$ref": "#/entities/Motorcycle" },
+      "description": "Data motor terdaftar milik pelanggan"
+    },
+    "/spareparts/{sparepartId}": {
+      "schema": { "$ref": "#/entities/Sparepart" },
+      "description": "Katalog dan stok suku cadang bengkel"
+    },
+    "/bookings/{bookingId}": {
+      "schema": { "$ref": "#/entities/Booking" },
+      "description": "Jadwal booking servis pelanggan"
+    },
+    "/serviceJobs/{jobId}": {
+      "schema": { "$ref": "#/entities/ServiceJob" },
+      "description": "Pekerjaan servis motor aktif dan riwayat faktur"
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/WorkshopSettings" },
+      "description": "Konfigurasi kuota antrean bengkel"
+    },
+    "/staff/{uid}": {
+      "schema": { "$ref": "#/entities/StaffGrant" },
+      "description": "Otorisasi staf bengkel (Owner, Admin, Teknisi, Kasir)"
+    }
+  }
+}

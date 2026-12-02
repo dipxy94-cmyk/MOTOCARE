@@ -108,6 +108,22 @@ export default function App() {
     refreshAll();
     const active = workshopService.getCurrentUser();
     setActiveTab(active ? 'dashboard' : 'landing');
+
+    const unsubscribe = workshopService.subscribeToRealtime(() => {
+      refreshAll();
+      const updatedActive = workshopService.getCurrentUser();
+      setActiveTab((prevTab) => {
+        if (!updatedActive && prevTab !== 'landing' && prevTab !== 'catalog') {
+          return 'landing';
+        }
+        if (updatedActive && prevTab === 'landing') {
+          return 'dashboard';
+        }
+        return prevTab;
+      });
+    });
+
+    return () => unsubscribe();
   }, [refreshAll]);
 
   // Handle Booking Trigger (Redirects non-registered visitors to register first)
@@ -142,8 +158,8 @@ export default function App() {
   };
 
   // Logout cleanly back to public landing page
-  const handleLogout = () => {
-    workshopService.setCurrentUser(null);
+  const handleLogout = async () => {
+    await workshopService.logoutFirebase();
     setCurrentUser(null);
     setActiveTab('landing');
     refreshAll();

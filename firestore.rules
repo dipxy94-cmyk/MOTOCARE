@@ -1,0 +1,306 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Global Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isSignedIn() && request.auth.token.email == 'dipxy94@gmail.com';
+    }
+
+    function isStaff() {
+      return isBootstrappedAdmin() || (
+        isSignedIn() &&
+        exists(/databases/$(database)/documents/staff/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/staff/$(request.auth.uid)).data.role in ['owner', 'admin', 'teknisi', 'kasir']
+      );
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isSignedIn() &&
+        exists(/databases/$(database)/documents/staff/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/staff/$(request.auth.uid)).data.role in ['owner', 'admin']
+      );
+    }
+
+    function isTeknisi() {
+      return isAdmin() || (
+        isSignedIn() &&
+        exists(/databases/$(database)/documents/staff/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/staff/$(request.auth.uid)).data.role == 'teknisi'
+      );
+    }
+
+    function isKasir() {
+      return isAdmin() || (
+        isSignedIn() &&
+        exists(/databases/$(database)/documents/staff/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/staff/$(request.auth.uid)).data.role == 'kasir'
+      );
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // 3. Entity Validation Blueprints
+    function isValidUser(data) {
+      return data.keys().hasAll(['id', 'role', 'name', 'phone', 'email', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'uid', 'role', 'name', 'phone', 'email', 'avatar', 'address', 'specialization', 'createdAt']) &&
+        isValidId(data.id) &&
+        (!('uid' in data) || (data.uid is string && data.uid.size() <= 128)) &&
+        data.role in ['owner', 'admin', 'teknisi', 'kasir', 'customer'] &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.phone is string && data.phone.size() <= 30 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 150 &&
+        (!('avatar' in data) || (data.avatar is string && data.avatar.size() <= 500)) &&
+        (!('address' in data) || (data.address is string && data.address.size() <= 300)) &&
+        (!('specialization' in data) || (data.specialization is string && data.specialization.size() <= 150)) &&
+        data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 64;
+    }
+
+    function isValidMotorcycle(data) {
+      return data.keys().hasAll(['id', 'userId', 'brand', 'model', 'year', 'plateNumber', 'currentKm']) &&
+        data.keys().hasOnly(['id', 'userId', 'brand', 'model', 'year', 'plateNumber', 'color', 'currentKm', 'lastServiceDate', 'lastServiceKm']) &&
+        isValidId(data.id) &&
+        isValidId(data.userId) &&
+        data.brand is string && data.brand.size() >= 1 && data.brand.size() <= 60 &&
+        data.model is string && data.model.size() >= 1 && data.model.size() <= 100 &&
+        data.year is number && data.year >= 1980 && data.year <= 2100 &&
+        data.plateNumber is string && data.plateNumber.size() >= 2 && data.plateNumber.size() <= 20 &&
+        (!('color' in data) || (data.color is string && data.color.size() <= 50)) &&
+        data.currentKm is number && data.currentKm >= 0 &&
+        (!('lastServiceDate' in data) || (data.lastServiceDate is string && data.lastServiceDate.size() <= 30)) &&
+        (!('lastServiceKm' in data) || (data.lastServiceKm is number && data.lastServiceKm >= 0));
+    }
+
+    function isValidSparepart(data) {
+      return data.keys().hasAll(['id', 'sku', 'name', 'category', 'compatibleModels', 'price', 'stock', 'minStock', 'imageUrl', 'description']) &&
+        data.keys().hasOnly(['id', 'sku', 'name', 'category', 'compatibleModels', 'price', 'stock', 'minStock', 'imageUrl', 'description', 'brand']) &&
+        isValidId(data.id) &&
+        data.sku is string && data.sku.size() >= 1 && data.sku.size() <= 60 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 150 &&
+        data.category in ['Oli & Pelumas', 'Ban & Velg', 'Pengereman', 'CVT & Rantai', 'Mesin & Busi', 'Kelistrikan & Aki', 'Aksesoris'] &&
+        data.compatibleModels is list && data.compatibleModels.size() <= 30 &&
+        (data.compatibleModels.size() == 0 || data.compatibleModels[0] is string) &&
+        data.price is number && data.price >= 0 &&
+        data.stock is number && data.stock >= 0 &&
+        data.minStock is number && data.minStock >= 0 &&
+        data.imageUrl is string && data.imageUrl.size() <= 500 &&
+        data.description is string && data.description.size() <= 1000 &&
+        (!('brand' in data) || (data.brand is string && data.brand.size() <= 80));
+    }
+
+    function isValidBooking(data) {
+      return data.keys().hasAll(['id', 'bookingCode', 'userId', 'motorcycleId', 'serviceType', 'complaint', 'scheduledDate', 'scheduledTime', 'status', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'bookingCode', 'userId', 'motorcycleId', 'serviceType', 'complaint', 'scheduledDate', 'scheduledTime', 'status', 'pitAssigned', 'mechanicName', 'adminNote', 'rejectionReason', 'createdAt']) &&
+        isValidId(data.id) &&
+        data.bookingCode is string && data.bookingCode.size() >= 1 && data.bookingCode.size() <= 40 &&
+        isValidId(data.userId) &&
+        isValidId(data.motorcycleId) &&
+        data.serviceType is string && data.serviceType.size() >= 1 && data.serviceType.size() <= 150 &&
+        data.complaint is string && data.complaint.size() >= 1 && data.complaint.size() <= 1000 &&
+        data.scheduledDate is string && data.scheduledDate.size() >= 8 && data.scheduledDate.size() <= 20 &&
+        data.scheduledTime is string && data.scheduledTime.size() >= 4 && data.scheduledTime.size() <= 20 &&
+        data.status in ['pending', 'confirmed', 'rejected', 'completed', 'cancelled'] &&
+        (!('pitAssigned' in data) || (data.pitAssigned is string && data.pitAssigned.size() <= 80)) &&
+        (!('mechanicName' in data) || (data.mechanicName is string && data.mechanicName.size() <= 120)) &&
+        (!('adminNote' in data) || (data.adminNote is string && data.adminNote.size() <= 500)) &&
+        (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 500)) &&
+        data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 64;
+    }
+
+    function isValidServiceJob(data) {
+      return data.keys().hasAll(['id', 'userId', 'motorcycleId', 'currentStatus', 'statusHistory', 'partsUsed', 'serviceFee', 'totalCost', 'mechanicNotes', 'startedAt']) &&
+        data.keys().hasOnly([
+          'id', 'bookingId', 'userId', 'motorcycleId', 'currentStatus', 'statusHistory', 'partsUsed',
+          'serviceFee', 'totalCost', 'mechanicNotes', 'bayNumber', 'mechanicName', 'estimatedCompletionTime',
+          'isPaid', 'paymentMethod', 'cashierId', 'cashierName', 'paidAt', 'invoiceNumber', 'discount',
+          'startedAt', 'completedAt'
+        ]) &&
+        isValidId(data.id) &&
+        (!('bookingId' in data) || (data.bookingId is string && data.bookingId.size() <= 128)) &&
+        isValidId(data.userId) &&
+        isValidId(data.motorcycleId) &&
+        data.currentStatus in ['Menunggu Antrean', 'Sedang Dikerjakan', 'Menunggu Sparepart', 'Selesai', 'Bisa Diambil'] &&
+        data.statusHistory is list && data.statusHistory.size() <= 50 &&
+        (data.statusHistory.size() == 0 || data.statusHistory[0] is map) &&
+        data.partsUsed is list && data.partsUsed.size() <= 50 &&
+        (data.partsUsed.size() == 0 || data.partsUsed[0] is map) &&
+        data.serviceFee is number && data.serviceFee >= 0 &&
+        data.totalCost is number && data.totalCost >= 0 &&
+        data.mechanicNotes is string && data.mechanicNotes.size() <= 1000 &&
+        (!('bayNumber' in data) || (data.bayNumber is number && data.bayNumber >= 1 && data.bayNumber <= 20)) &&
+        (!('mechanicName' in data) || (data.mechanicName is string && data.mechanicName.size() <= 120)) &&
+        (!('estimatedCompletionTime' in data) || (data.estimatedCompletionTime is string && data.estimatedCompletionTime.size() <= 80)) &&
+        (!('isPaid' in data) || data.isPaid is bool) &&
+        (!('paymentMethod' in data) || data.paymentMethod in ['Tunai', 'QRIS', 'Transfer Bank', 'Kartu Debit']) &&
+        (!('cashierId' in data) || (data.cashierId is string && data.cashierId.size() <= 128)) &&
+        (!('cashierName' in data) || (data.cashierName is string && data.cashierName.size() <= 120)) &&
+        (!('paidAt' in data) || (data.paidAt is string && data.paidAt.size() <= 64)) &&
+        (!('invoiceNumber' in data) || (data.invoiceNumber is string && data.invoiceNumber.size() <= 64)) &&
+        (!('discount' in data) || (data.discount is number && data.discount >= 0)) &&
+        data.startedAt is string && data.startedAt.size() >= 1 && data.startedAt.size() <= 64 &&
+        (!('completedAt' in data) || (data.completedAt is string && data.completedAt.size() <= 64));
+    }
+
+    function isValidSettings(data) {
+      return data.keys().hasAll(['dailyQueueLimit']) &&
+        data.keys().hasOnly(['dailyQueueLimit', 'updatedAt']) &&
+        data.dailyQueueLimit is number && data.dailyQueueLimit >= 1 && data.dailyQueueLimit <= 100 &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
+    }
+
+    function isValidStaffGrant(data) {
+      return data.keys().hasAll(['uid', 'email', 'role', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'role', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 150 &&
+        data.role in ['owner', 'admin', 'teknisi', 'kasir'] &&
+        data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 64;
+    }
+
+    // 4. Collection Rules
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isStaff());
+      allow list: if isSignedIn() && (existing().id == request.auth.uid || isBootstrappedAdmin() || isStaff());
+
+      allow create: if isSignedIn() && isValidId(userId) && isValidUser(incoming()) && (
+        isAdmin() ||
+        (isOwner(userId) && incoming().id == request.auth.uid && incoming().role == 'customer')
+      );
+
+      allow update: if isSignedIn() && isValidId(userId) && isValidUser(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt && (
+        (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'role', 'specialization', 'address', 'avatar', 'uid'])) ||
+        (isOwner(userId) && incoming().role == existing().role && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'address', 'avatar']))
+      );
+
+      allow delete: if isValidId(userId) && isAdmin() && userId != request.auth.uid;
+    }
+
+    match /staff/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isBootstrappedAdmin();
+      allow create, update: if isValidId(uid) && isValidStaffGrant(incoming()) && isAdmin();
+      allow delete: if isValidId(uid) && isAdmin() && uid != request.auth.uid;
+    }
+
+    match /motorcycles/{motorcycleId} {
+      allow get: if isValidId(motorcycleId) && (isStaff() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isBootstrappedAdmin() || isStaff());
+
+      allow create: if isSignedIn() && isValidId(motorcycleId) && isValidMotorcycle(incoming()) && (
+        isAdmin() ||
+        (incoming().userId == request.auth.uid)
+      );
+
+      allow update: if isSignedIn() && isValidId(motorcycleId) && isValidMotorcycle(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().userId == existing().userId && (
+        (isTeknisi() && incoming().diff(existing()).affectedKeys().hasOnly(['currentKm', 'lastServiceDate', 'lastServiceKm'])) ||
+        (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['brand', 'model', 'year', 'plateNumber', 'color', 'currentKm', 'lastServiceDate', 'lastServiceKm'])) ||
+        (existing().userId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['color', 'currentKm']))
+      );
+
+      allow delete: if isValidId(motorcycleId) && isAdmin();
+    }
+
+    match /spareparts/{sparepartId} {
+      allow get: if isValidId(sparepartId);
+      allow list: if true;
+      allow create: if isValidId(sparepartId) && isValidSparepart(incoming()) && isAdmin();
+      allow update: if isValidId(sparepartId) && isValidSparepart(incoming()) &&
+        incoming().id == existing().id && (
+        (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['sku', 'name', 'category', 'compatibleModels', 'price', 'stock', 'minStock', 'imageUrl', 'description', 'brand'])) ||
+        (isTeknisi() && incoming().diff(existing()).affectedKeys().hasOnly(['stock']))
+      );
+      allow delete: if isValidId(sparepartId) && isAdmin();
+    }
+
+    match /bookings/{bookingId} {
+      allow get: if isValidId(bookingId) && (isStaff() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isBootstrappedAdmin() || isStaff());
+
+      allow create: if isSignedIn() && isValidId(bookingId) && isValidBooking(incoming()) && (
+        isAdmin() ||
+        (
+          incoming().userId == request.auth.uid &&
+          incoming().status == 'pending' &&
+          exists(/databases/$(database)/documents/motorcycles/$(incoming().motorcycleId)) &&
+          get(/databases/$(database)/documents/motorcycles/$(incoming().motorcycleId)).data.userId == request.auth.uid
+        )
+      );
+
+      allow update: if isSignedIn() && isValidId(bookingId) && isValidBooking(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().userId == existing().userId &&
+        incoming().motorcycleId == existing().motorcycleId &&
+        incoming().createdAt == existing().createdAt && (
+        (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'pitAssigned', 'mechanicName', 'adminNote', 'rejectionReason'])) ||
+        (existing().userId == request.auth.uid && existing().status == 'pending' && incoming().status == 'cancelled' && incoming().diff(existing()).affectedKeys().hasOnly(['status']))
+      );
+
+      allow delete: if isValidId(bookingId) && isAdmin();
+    }
+
+    match /serviceJobs/{jobId} {
+      allow get: if isValidId(jobId) && (isStaff() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isBootstrappedAdmin() || isStaff());
+
+      allow create: if isValidId(jobId) && isValidServiceJob(incoming()) && isAdmin();
+
+      allow update: if isValidId(jobId) && isValidServiceJob(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().userId == existing().userId &&
+        incoming().motorcycleId == existing().motorcycleId &&
+        incoming().startedAt == existing().startedAt && (
+        (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+          'bookingId', 'currentStatus', 'statusHistory', 'partsUsed', 'serviceFee', 'totalCost',
+          'mechanicNotes', 'bayNumber', 'mechanicName', 'estimatedCompletionTime', 'isPaid',
+          'paymentMethod', 'cashierId', 'cashierName', 'paidAt', 'invoiceNumber', 'discount', 'completedAt'
+        ])) ||
+        (isTeknisi() && existing().isPaid != true && incoming().diff(existing()).affectedKeys().hasOnly([
+          'currentStatus', 'statusHistory', 'partsUsed', 'serviceFee', 'totalCost', 'mechanicNotes', 'bayNumber', 'mechanicName', 'estimatedCompletionTime', 'completedAt'
+        ])) ||
+        (isKasir() && existing().isPaid != true && incoming().diff(existing()).affectedKeys().hasOnly([
+          'isPaid', 'paymentMethod', 'cashierId', 'cashierName', 'paidAt', 'invoiceNumber', 'discount', 'totalCost', 'currentStatus', 'statusHistory'
+        ]))
+      );
+
+      allow delete: if isValidId(jobId) && isAdmin();
+    }
+
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId);
+      allow create, update: if isValidId(settingId) && isValidSettings(incoming()) && isAdmin();
+      allow delete: if false;
+    }
+
+    match /test/{docId} {
+      allow get: if isValidId(docId) && isSignedIn();
+    }
+  }
+}

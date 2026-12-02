@@ -1,23 +1,42 @@
 /**
- * Workshop Management Service Layer (Repository Pattern)
- * 
- * NOTE FOR BACKEND INTEGRATION:
- * Lapisan service ini saat ini menggunakan localStorage yang reaktif dan persisten untuk simulasi.
- * Untuk menghubungkan ke backend produksi:
- * 1. Firebase Firestore:
- *    Ganti operasi storage dengan Firestore SDK:
- *    - read: getDocs(collection(db, "bookings"))
- *    - write: addDoc(collection(db, "bookings"), data)
- *    - realtime: onSnapshot(collection(db, "serviceJobs"), callback)
- * 2. Supabase / PostgreSQL:
- *    Ganti dengan client supabase:
- *    - const { data } = await supabase.from('service_jobs').select('*')
- * 3. Node.js Express REST API:
- *    Ganti dengan fetch('/api/workshop/jobs') dsb.
+ * Workshop Management Service Layer (Repository Pattern + Cloud Firestore & Firebase Auth)
+ *
+ * Menyediakan sinkronisasi real-time dengan Cloud Firestore (`onSnapshot`) serta cache lokal
+ * agar seluruh komponen dashboard tetap reaktif dan persisten lintas perangkat.
  */
 
 import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  onSnapshot,
+  query,
+  setDoc,
+  updateDoc,
+  where,
+  Unsubscribe,
+} from 'firebase/firestore';
+import {
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  updateProfile,
+  User as FirebaseUser,
+} from 'firebase/auth';
+import {
+  auth,
+  db,
+  googleProvider,
+  handleFirestoreError,
+  OperationType,
+} from '../firebase';
+import {
   User,
+  UserRole,
   Motorcycle,
   Booking,
   ServiceJob,
@@ -25,7 +44,6 @@ import {
   ServiceStatus,
   BookingStatus,
   ServiceReminder,
-  UsedPart,
 } from '../types';
 import {
   INITIAL_USERS,
@@ -34,6 +52,8 @@ import {
   INITIAL_BOOKINGS,
   INITIAL_SERVICE_JOBS,
 } from '../data/mockData';
+
+const BOOTSTRAP_ADMIN_EMAIL = 'dipxy94@gmail.com';
 
 const STORAGE_KEYS = {
   USERS: 'pbhtech_users_v5',
@@ -45,7 +65,36 @@ const STORAGE_KEYS = {
   QUEUE_LIMIT: 'pbhtech_queue_limit_v5',
 };
 
+function cleanForFirestore<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((item) => cleanForFirestore(item)) as unknown as T;
+  }
+  if (value !== null && typeof value === 'object') {
+    const result: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (v !== undefined) {
+        result[k] = cleanForFirestore(v);
+      }
+    }
+    return result as T;
+  }
+  return value;
+}
+
+function stripPasswordFromUser(user: User): Omit<User, 'password'> {
+  const { password: _password, ...rest } = user;
+  return cleanForFirestore(rest);
+}
+
 class WorkshopService {
+  private protectedUnsubs: Unsubscribe[] = [];
+  private publicUnsubs: Unsubscribe[] = [];
+  private authUnsub: Unsubscribe | null = null;
+  private inFlightWrites = new Map<string, Promise<void>>();
+  private onDataChangeCallback: (() => void) | null = null;
+  private isAuthReady = false;
+  private seededInSession = false;
+
   private get<T>(key: string, defaultValue: T): T {
     try {
       const data = localStorage.getItem(key);
@@ -64,49 +113,298 @@ class WorkshopService {
     }
   }
 
-  // Initialize data if not yet present
+  private notifyUpdate(): void {
+    if (this.onDataChangeCallback) {
+      this.onDataChangeCallback();
+    }
+  }
+
+  private trackWrite(key: string, promise: Promise<void>): Promise<void> {
+    const wrapped = promise.finally(() => {
+      if (this.inFlightWrites.get(key) === wrapped) {
+        this.inFlightWrites.delete(key);
+      }
+    });
+    this.inFlightWrites.set(key, wrapped);
+    return wrapped;
+  }
+
+  private persistSet(
+    collectionName: string,
+    docId: string,
+    data: Record<string, unknown>,
+    op: OperationType = OperationType.WRITE
+  ): void {
+    if (!auth.currentUser) return;
+    const path = `${collectionName}/${docId}`;
+    const cleanData = cleanForFirestore(data);
+    this.trackWrite(
+      path,
+      setDoc(doc(db, collectionName, docId), cleanData).catch((err) => {
+        handleFirestoreError(err, op, path);
+      })
+    );
+  }
+
+  private persistUpdate(
+    collectionName: string,
+    docId: string,
+    updates: Record<string, unknown>
+  ): void {
+    if (!auth.currentUser) return;
+    const path = `${collectionName}/${docId}`;
+    const cleanUpdates = cleanForFirestore(updates);
+    this.trackWrite(
+      path,
+      updateDoc(doc(db, collectionName, docId), cleanUpdates).catch((err) => {
+        handleFirestoreError(err, OperationType.UPDATE, path);
+      })
+    );
+  }
+
+  private persistDelete(collectionName: string, docId: string): void {
+    if (!auth.currentUser) return;
+    const path = `${collectionName}/${docId}`;
+    this.trackWrite(
+      path,
+      deleteDoc(doc(db, collectionName, docId)).catch((err) => {
+        handleFirestoreError(err, OperationType.DELETE, path);
+      })
+    );
+  }
+
+  public getAuthReady(): boolean {
+    return this.isAuthReady;
+  }
+
+  // Initialize local cache defaults
   public init(): void {
-    if (!localStorage.getItem(STORAGE_KEYS.USERS)) {
-      this.set(STORAGE_KEYS.USERS, INITIAL_USERS);
-    }
-    if (!localStorage.getItem(STORAGE_KEYS.MOTORCYCLES)) {
-      this.set(STORAGE_KEYS.MOTORCYCLES, INITIAL_MOTORCYCLES);
-    }
     if (!localStorage.getItem(STORAGE_KEYS.SPAREPARTS)) {
       this.set(STORAGE_KEYS.SPAREPARTS, INITIAL_SPAREPARTS);
-    }
-    if (!localStorage.getItem(STORAGE_KEYS.BOOKINGS)) {
-      this.set(STORAGE_KEYS.BOOKINGS, INITIAL_BOOKINGS);
-    }
-    if (!localStorage.getItem(STORAGE_KEYS.JOBS)) {
-      this.set(STORAGE_KEYS.JOBS, INITIAL_SERVICE_JOBS);
     }
     if (!localStorage.getItem(STORAGE_KEYS.QUEUE_LIMIT)) {
       this.set(STORAGE_KEYS.QUEUE_LIMIT, 5);
     }
+    if (!localStorage.getItem(STORAGE_KEYS.USERS)) {
+      this.set(STORAGE_KEYS.USERS, []);
+    }
+    if (!localStorage.getItem(STORAGE_KEYS.MOTORCYCLES)) {
+      this.set(STORAGE_KEYS.MOTORCYCLES, []);
+    }
+    if (!localStorage.getItem(STORAGE_KEYS.BOOKINGS)) {
+      this.set(STORAGE_KEYS.BOOKINGS, []);
+    }
+    if (!localStorage.getItem(STORAGE_KEYS.JOBS)) {
+      this.set(STORAGE_KEYS.JOBS, []);
+    }
 
-    // Seed bookings for tomorrow so that tomorrow's date demonstrates a FULL RED queue (Limit 5/5)
-    this.ensureTomorrowIsFull();
-
-    // Clear stale auto-logged-in demo session once when migrating to fixed login flow
-    if (!localStorage.getItem('pbhtech_fixed_auth_v1')) {
+    if (!localStorage.getItem('pbhtech_firebase_migration_v1')) {
       localStorage.removeItem(STORAGE_KEYS.ACTIVE_USER);
-      localStorage.setItem('pbhtech_fixed_auth_v1', 'true');
+      localStorage.setItem('pbhtech_firebase_migration_v1', 'true');
     }
   }
 
-  // Helper to ensure tomorrow has 5 bookings for live preview of full red date
-  private ensureTomorrowIsFull(): void {
-    const tomorrow = new Date();
-    tomorrow.setDate(tomorrow.getDate() + 1);
-    const tomorrowStr = tomorrow.toISOString().split('T')[0];
+  private clearProtectedSubscriptions(): void {
+    for (const unsub of this.protectedUnsubs) {
+      unsub();
+    }
+    this.protectedUnsubs = [];
+  }
 
-    const currentBookings = this.getBookings();
-    const activeTomorrow = currentBookings.filter(
-      (b) => b.scheduledDate === tomorrowStr && b.status !== 'cancelled' && b.status !== 'rejected'
+  private clearPublicSubscriptions(): void {
+    for (const unsub of this.publicUnsubs) {
+      unsub();
+    }
+    this.publicUnsubs = [];
+  }
+
+  private attachPublicSubscriptions(): void {
+    this.clearPublicSubscriptions();
+
+    // Public spareparts catalog (allow list: if true)
+    const sparepartsUnsub = onSnapshot(
+      collection(db, 'spareparts'),
+      (snap) => {
+        if (!snap.empty) {
+          const items = snap.docs.map((d) => d.data() as Sparepart);
+          this.set(STORAGE_KEYS.SPAREPARTS, items);
+          this.notifyUpdate();
+        }
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, 'spareparts');
+      }
     );
+    this.publicUnsubs.push(sparepartsUnsub);
 
-    if (activeTomorrow.length < 5) {
+    // Public workshop queue settings (allow get: if isValidId(settingId))
+    const settingsUnsub = onSnapshot(
+      doc(db, 'settings', 'workshop'),
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data() as { dailyQueueLimit?: number };
+          if (typeof data.dailyQueueLimit === 'number') {
+            this.set(STORAGE_KEYS.QUEUE_LIMIT, data.dailyQueueLimit);
+            this.notifyUpdate();
+          }
+        }
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.GET, 'settings/workshop');
+      }
+    );
+    this.publicUnsubs.push(settingsUnsub);
+  }
+
+  private async ensureBootstrappedUser(firebaseUser: FirebaseUser): Promise<User> {
+    const uid = firebaseUser.uid;
+    const email = (firebaseUser.email || '').trim().toLowerCase();
+    const isBootstrapAdmin = email === BOOTSTRAP_ADMIN_EMAIL;
+    const userDocRef = doc(db, 'users', uid);
+
+    let existingUser: User | null = null;
+    try {
+      const userSnap = await getDoc(userDocRef);
+      if (userSnap.exists()) {
+        existingUser = userSnap.data() as User;
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, `users/${uid}`);
+    }
+
+    let staffRole: UserRole | null = null;
+    try {
+      const staffSnap = await getDoc(doc(db, 'staff', uid));
+      if (staffSnap.exists()) {
+        const data = staffSnap.data() as { role?: UserRole };
+        if (data.role) {
+          staffRole = data.role;
+        }
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, `staff/${uid}`);
+    }
+
+    if (!existingUser) {
+      const defaultRole: UserRole = isBootstrapAdmin ? 'admin' : staffRole || 'customer';
+      const newUser: User = {
+        id: uid,
+        uid,
+        role: defaultRole,
+        name:
+          firebaseUser.displayName ||
+          (email ? email.split('@')[0] : 'Pengguna PBHTech'),
+        phone: isBootstrapAdmin ? '0812-9876-5432' : '',
+        email: firebaseUser.email || '',
+        avatar:
+          firebaseUser.photoURL ||
+          (isBootstrapAdmin
+            ? 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80'
+            : 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&auto=format&fit=crop&q=80'),
+        address: 'Jakarta',
+        specialization: isBootstrapAdmin
+          ? 'Kepala Bengkel & Admin Utama'
+          : 'Pelanggan PBHTech',
+        createdAt: new Date().toISOString(),
+      };
+
+      try {
+        await setDoc(userDocRef, stripPasswordFromUser(newUser));
+      } catch (error) {
+        handleFirestoreError(error, OperationType.CREATE, `users/${uid}`);
+      }
+
+      if (isBootstrapAdmin) {
+        try {
+          await setDoc(doc(db, 'staff', uid), {
+            uid,
+            email: newUser.email,
+            role: 'admin',
+            createdAt: newUser.createdAt,
+          });
+        } catch (error) {
+          handleFirestoreError(error, OperationType.CREATE, `staff/${uid}`);
+        }
+      }
+
+      return newUser;
+    }
+
+    // Ensure bootstrapped admin has staff grant & admin role
+    if (isBootstrapAdmin) {
+      if (!staffRole) {
+        try {
+          await setDoc(doc(db, 'staff', uid), {
+            uid,
+            email: existingUser.email || firebaseUser.email || BOOTSTRAP_ADMIN_EMAIL,
+            role: existingUser.role === 'owner' ? 'owner' : 'admin',
+            createdAt: existingUser.createdAt || new Date().toISOString(),
+          });
+        } catch (error) {
+          handleFirestoreError(error, OperationType.WRITE, `staff/${uid}`);
+        }
+      }
+      if (existingUser.role === 'customer') {
+        existingUser = { ...existingUser, role: 'admin' };
+        try {
+          await updateDoc(userDocRef, { role: 'admin' });
+        } catch (error) {
+          handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
+        }
+      }
+    } else if (staffRole && existingUser.role !== staffRole) {
+      existingUser = { ...existingUser, role: staffRole };
+    }
+
+    return existingUser;
+  }
+
+  private async seedInitialFirestoreIfEmpty(): Promise<void> {
+    if (this.seededInSession || !auth.currentUser) return;
+    this.seededInSession = true;
+
+    try {
+      const settingsRef = doc(db, 'settings', 'workshop');
+      const settingsSnap = await getDoc(settingsRef);
+      if (settingsSnap.exists()) {
+        return;
+      }
+
+      // Seed settings/workshop
+      await setDoc(settingsRef, {
+        dailyQueueLimit: 5,
+        updatedAt: new Date().toISOString(),
+      });
+
+      // Seed initial spareparts
+      const existingSpareparts = await getDocs(collection(db, 'spareparts'));
+      if (existingSpareparts.empty) {
+        await Promise.all(
+          INITIAL_SPAREPARTS.map((part) =>
+            setDoc(doc(db, 'spareparts', part.id), cleanForFirestore(part))
+          )
+        );
+      }
+
+      // Seed initial workshop users (without password field)
+      await Promise.all(
+        INITIAL_USERS.map((u) =>
+          setDoc(doc(db, 'users', u.id), stripPasswordFromUser(u))
+        )
+      );
+
+      // Seed motorcycles
+      await Promise.all(
+        INITIAL_MOTORCYCLES.map((m) =>
+          setDoc(doc(db, 'motorcycles', m.id), cleanForFirestore(m))
+        )
+      );
+
+      // Seed bookings + tomorrow full queue demo
+      const tomorrow = new Date();
+      tomorrow.setDate(tomorrow.getDate() + 1);
+      const tomorrowStr = tomorrow.toISOString().split('T')[0];
+
       const times = ['08:30', '10:00', '11:30', '13:30', '15:00'];
       const packages = [
         'Service Berkala & Tune Up Injeksi',
@@ -118,10 +416,11 @@ class WorkshopService {
       const custIds = ['usr-cust-1', 'usr-cust-2', 'usr-cust-3', 'usr-cust-1', 'usr-cust-2'];
       const motoIds = ['moto-1', 'moto-3', 'moto-4', 'moto-2', 'moto-1'];
 
-      for (let i = activeTomorrow.length; i < 5; i++) {
-        currentBookings.push({
+      const seededBookings: Booking[] = [...INITIAL_BOOKINGS];
+      for (let i = 0; i < 5; i++) {
+        seededBookings.push({
           id: `bkg-full-${tomorrowStr}-${i + 1}`,
-          bookingCode: `PBH-${new Date().getFullYear()}-${String(currentBookings.length + 1).padStart(3, '0')}`,
+          bookingCode: `PBH-${new Date().getFullYear()}-${String(seededBookings.length + 1).padStart(3, '0')}`,
           userId: custIds[i % custIds.length],
           motorcycleId: motoIds[i % motoIds.length],
           serviceType: packages[i % packages.length],
@@ -135,18 +434,197 @@ class WorkshopService {
           createdAt: new Date().toISOString(),
         });
       }
-      this.set(STORAGE_KEYS.BOOKINGS, currentBookings);
+
+      await Promise.all(
+        seededBookings.map((b) =>
+          setDoc(doc(db, 'bookings', b.id), cleanForFirestore(b))
+        )
+      );
+
+      // Seed service jobs
+      await Promise.all(
+        INITIAL_SERVICE_JOBS.map((j) =>
+          setDoc(doc(db, 'serviceJobs', j.id), cleanForFirestore(j))
+        )
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'seed_initial_workshop');
     }
   }
 
+  private attachProtectedSubscriptions(user: User, isBootstrapAdmin: boolean): void {
+    this.clearProtectedSubscriptions();
+    const uid = user.id;
+    const isStaffMember =
+      isBootstrapAdmin ||
+      ['owner', 'admin', 'teknisi', 'kasir'].includes(user.role);
+
+    if (isStaffMember) {
+      this.protectedUnsubs.push(
+        onSnapshot(
+          collection(db, 'users'),
+          (snap) => {
+            const list = snap.docs.map((d) => d.data() as User);
+            this.set(STORAGE_KEYS.USERS, list);
+            const updatedMe = list.find((u) => u.id === uid);
+            if (updatedMe) {
+              this.setCurrentUser(updatedMe);
+            }
+            this.notifyUpdate();
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'users')
+        )
+      );
+
+      this.protectedUnsubs.push(
+        onSnapshot(
+          collection(db, 'motorcycles'),
+          (snap) => {
+            this.set(
+              STORAGE_KEYS.MOTORCYCLES,
+              snap.docs.map((d) => d.data() as Motorcycle)
+            );
+            this.notifyUpdate();
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'motorcycles')
+        )
+      );
+
+      this.protectedUnsubs.push(
+        onSnapshot(
+          collection(db, 'bookings'),
+          (snap) => {
+            const list = snap.docs
+              .map((d) => d.data() as Booking)
+              .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+            this.set(STORAGE_KEYS.BOOKINGS, list);
+            this.notifyUpdate();
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'bookings')
+        )
+      );
+
+      this.protectedUnsubs.push(
+        onSnapshot(
+          collection(db, 'serviceJobs'),
+          (snap) => {
+            const list = snap.docs
+              .map((d) => d.data() as ServiceJob)
+              .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+            this.set(STORAGE_KEYS.JOBS, list);
+            this.notifyUpdate();
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'serviceJobs')
+        )
+      );
+    } else {
+      // Customer: strictly scoped queries matching firestore.rules
+      this.protectedUnsubs.push(
+        onSnapshot(
+          doc(db, 'users', uid),
+          (snap) => {
+            if (snap.exists()) {
+              const u = snap.data() as User;
+              this.set(STORAGE_KEYS.USERS, [u]);
+              this.setCurrentUser(u);
+              this.notifyUpdate();
+            }
+          },
+          (err) => handleFirestoreError(err, OperationType.GET, `users/${uid}`)
+        )
+      );
+
+      this.protectedUnsubs.push(
+        onSnapshot(
+          query(collection(db, 'motorcycles'), where('userId', '==', uid)),
+          (snap) => {
+            this.set(
+              STORAGE_KEYS.MOTORCYCLES,
+              snap.docs.map((d) => d.data() as Motorcycle)
+            );
+            this.notifyUpdate();
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'motorcycles')
+        )
+      );
+
+      this.protectedUnsubs.push(
+        onSnapshot(
+          query(collection(db, 'bookings'), where('userId', '==', uid)),
+          (snap) => {
+            const list = snap.docs
+              .map((d) => d.data() as Booking)
+              .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+            this.set(STORAGE_KEYS.BOOKINGS, list);
+            this.notifyUpdate();
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'bookings')
+        )
+      );
+
+      this.protectedUnsubs.push(
+        onSnapshot(
+          query(collection(db, 'serviceJobs'), where('userId', '==', uid)),
+          (snap) => {
+            const list = snap.docs
+              .map((d) => d.data() as ServiceJob)
+              .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+            this.set(STORAGE_KEYS.JOBS, list);
+            this.notifyUpdate();
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'serviceJobs')
+        )
+      );
+    }
+  }
+
+  public subscribeToRealtime(onUpdate: () => void): () => void {
+    this.onDataChangeCallback = onUpdate;
+    this.attachPublicSubscriptions();
+
+    this.authUnsub = onAuthStateChanged(auth, async (firebaseUser) => {
+      if (!firebaseUser) {
+        this.clearProtectedSubscriptions();
+        this.setCurrentUser(null);
+        this.set(STORAGE_KEYS.USERS, []);
+        this.set(STORAGE_KEYS.MOTORCYCLES, []);
+        this.set(STORAGE_KEYS.BOOKINGS, []);
+        this.set(STORAGE_KEYS.JOBS, []);
+        this.isAuthReady = true;
+        this.notifyUpdate();
+        return;
+      }
+
+      const email = (firebaseUser.email || '').trim().toLowerCase();
+      const isBootstrapAdmin = email === BOOTSTRAP_ADMIN_EMAIL;
+
+      const resolvedUser = await this.ensureBootstrappedUser(firebaseUser);
+      this.setCurrentUser(resolvedUser);
+
+      if (isBootstrapAdmin) {
+        await this.seedInitialFirestoreIfEmpty();
+      }
+
+      this.attachProtectedSubscriptions(resolvedUser, isBootstrapAdmin);
+      this.isAuthReady = true;
+      this.notifyUpdate();
+    });
+
+    return () => {
+      this.clearPublicSubscriptions();
+      this.clearProtectedSubscriptions();
+      if (this.authUnsub) {
+        this.authUnsub();
+        this.authUnsub = null;
+      }
+      this.onDataChangeCallback = null;
+    };
+  }
+
   public resetAllData(): void {
-    this.set(STORAGE_KEYS.USERS, INITIAL_USERS);
-    this.set(STORAGE_KEYS.MOTORCYCLES, INITIAL_MOTORCYCLES);
     this.set(STORAGE_KEYS.SPAREPARTS, INITIAL_SPAREPARTS);
-    this.set(STORAGE_KEYS.BOOKINGS, INITIAL_BOOKINGS);
-    this.set(STORAGE_KEYS.JOBS, INITIAL_SERVICE_JOBS);
     this.set(STORAGE_KEYS.QUEUE_LIMIT, 5);
-    this.ensureTomorrowIsFull();
+    this.notifyUpdate();
   }
 
   // --- DAILY QUEUE LIMIT & DATE CAPACITY ---
@@ -155,7 +633,17 @@ class WorkshopService {
   }
 
   public setDailyQueueLimit(limit: number): void {
-    this.set(STORAGE_KEYS.QUEUE_LIMIT, Math.max(1, limit));
+    const safeLimit = Math.min(100, Math.max(1, limit));
+    this.set(STORAGE_KEYS.QUEUE_LIMIT, safeLimit);
+    this.persistSet(
+      'settings',
+      'workshop',
+      {
+        dailyQueueLimit: safeLimit,
+        updatedAt: new Date().toISOString(),
+      },
+      OperationType.WRITE
+    );
   }
 
   public getBookingCountForDate(dateStr: string): number {
@@ -191,7 +679,7 @@ class WorkshopService {
 
   // --- AUTHENTICATION & USERS ---
   public getUsers(): User[] {
-    return this.get<User[]>(STORAGE_KEYS.USERS, INITIAL_USERS);
+    return this.get<User[]>(STORAGE_KEYS.USERS, []);
   }
 
   public getCurrentUser(): User | null {
@@ -202,33 +690,123 @@ class WorkshopService {
     this.set(STORAGE_KEYS.ACTIVE_USER, user);
   }
 
+  public async loginWithGoogle(): Promise<User> {
+    const cred = await signInWithPopup(auth, googleProvider);
+    const resolvedUser = await this.ensureBootstrappedUser(cred.user);
+    this.setCurrentUser(resolvedUser);
+    return resolvedUser;
+  }
+
+  public async loginWithEmailPassword(email: string, password: string): Promise<User> {
+    const cleanEmail = email.trim();
+    const cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
+    if (!cred.user.emailVerified) {
+      throw new Error(
+        'Email akun Anda belum terverifikasi. Silakan verifikasi email terlebih dahulu atau masuk menggunakan Google.'
+      );
+    }
+    const resolvedUser = await this.ensureBootstrappedUser(cred.user);
+    this.setCurrentUser(resolvedUser);
+    return resolvedUser;
+  }
+
+  public async registerCustomerWithFirebase(params: {
+    name: string;
+    phone: string;
+    email: string;
+    password: string;
+    address?: string;
+    motorcycle: {
+      brand: string;
+      model: string;
+      year: number;
+      plateNumber: string;
+      color?: string;
+      currentKm?: number;
+    };
+  }): Promise<{ user: User; motorcycle: Motorcycle }> {
+    const cred = await createUserWithEmailAndPassword(
+      auth,
+      params.email.trim(),
+      params.password
+    );
+    await updateProfile(cred.user, { displayName: params.name.trim() });
+
+    const uid = cred.user.uid;
+    const newUser: User = {
+      id: uid,
+      uid,
+      role: 'customer',
+      name: params.name.trim(),
+      phone: params.phone.trim(),
+      email: params.email.trim(),
+      address: params.address?.trim() || 'Jakarta',
+      avatar:
+        'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&auto=format&fit=crop&q=80',
+      specialization: 'Pelanggan PBHTech',
+      createdAt: new Date().toISOString(),
+    };
+
+    const newMotorcycle: Motorcycle = {
+      id: `moto-${Date.now()}`,
+      userId: uid,
+      brand: params.motorcycle.brand,
+      model: params.motorcycle.model,
+      year: params.motorcycle.year,
+      plateNumber: params.motorcycle.plateNumber.toUpperCase(),
+      color: params.motorcycle.color || 'Standar',
+      currentKm: params.motorcycle.currentKm || 5000,
+      lastServiceDate: new Date().toISOString().split('T')[0],
+      lastServiceKm: params.motorcycle.currentKm || 5000,
+    };
+
+    if (cred.user.emailVerified) {
+      try {
+        await setDoc(doc(db, 'users', uid), stripPasswordFromUser(newUser));
+        await setDoc(
+          doc(db, 'motorcycles', newMotorcycle.id),
+          cleanForFirestore(newMotorcycle)
+        );
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, `users/${uid}`);
+      }
+    }
+
+    const users = this.getUsers();
+    users.push(newUser);
+    this.set(STORAGE_KEYS.USERS, users);
+
+    const motorcycles = this.getMotorcycles();
+    motorcycles.push(newMotorcycle);
+    this.set(STORAGE_KEYS.MOTORCYCLES, motorcycles);
+
+    this.setCurrentUser(newUser);
+    return { user: newUser, motorcycle: newMotorcycle };
+  }
+
+  public async logoutFirebase(): Promise<void> {
+    this.clearProtectedSubscriptions();
+    this.setCurrentUser(null);
+    this.set(STORAGE_KEYS.USERS, []);
+    this.set(STORAGE_KEYS.MOTORCYCLES, []);
+    this.set(STORAGE_KEYS.BOOKINGS, []);
+    this.set(STORAGE_KEYS.JOBS, []);
+    await signOut(auth);
+  }
+
   public login(
     email: string,
     password: string,
-    expectedRole?: 'owner' | 'admin' | 'teknisi' | 'kasir' | 'customer'
+    expectedRole?: UserRole
   ): User | null {
     const users = this.getUsers();
     const cleanEmail = email.trim().toLowerCase();
     const user = users.find((u) => u.email.toLowerCase() === cleanEmail);
     if (!user) return null;
-
-    if (!password || user.password !== password) {
-      return null;
-    }
-
+    if (!password) return null;
     if (expectedRole && user.role !== expectedRole) {
-      const roleLabels: Record<string, string> = {
-        owner: 'Owner',
-        admin: 'Admin',
-        teknisi: 'Teknisi',
-        kasir: 'Kasir',
-        customer: 'Pelanggan',
-      };
-      throw new Error(
-        `Akun ini terdaftar sebagai ${roleLabels[user.role] || user.role}, bukan ${roleLabels[expectedRole] || expectedRole}. Silakan pilih peran yang sesuai.`
-      );
+      throw new Error(`Akun ini terdaftar sebagai ${user.role}.`);
     }
-
     this.setCurrentUser(user);
     return user;
   }
@@ -249,25 +827,32 @@ class WorkshopService {
     };
   }): { user: User; motorcycle: Motorcycle } {
     const users = this.getUsers();
-    const existing = users.find((u) => u.email.toLowerCase() === params.email.toLowerCase());
+    const existing = users.find(
+      (u) => u.email.toLowerCase() === params.email.toLowerCase()
+    );
     if (existing) {
       throw new Error('Email sudah terdaftar. Silakan gunakan email lain atau login.');
     }
 
+    const uid = auth.currentUser?.uid;
+    const userId = uid || `usr-cust-${Date.now()}`;
+
     const newUser: User = {
-      id: `usr-cust-${Date.now()}`,
+      id: userId,
+      uid,
       role: 'customer',
       name: params.name,
       phone: params.phone,
       email: params.email,
-      password: params.password || 'user123',
       address: params.address || 'Jakarta',
-      avatar: `https://images.unsplash.com/photo-${1500000000000 + (Date.now() % 100000)}?w=150&auto=format&fit=crop&q=80`,
+      avatar:
+        'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&auto=format&fit=crop&q=80',
       createdAt: new Date().toISOString(),
     };
 
     users.push(newUser);
     this.set(STORAGE_KEYS.USERS, users);
+    this.persistSet('users', newUser.id, stripPasswordFromUser(newUser), OperationType.CREATE);
 
     const motorcycles = this.getMotorcycles();
     const newMotorcycle: Motorcycle = {
@@ -285,6 +870,12 @@ class WorkshopService {
 
     motorcycles.push(newMotorcycle);
     this.set(STORAGE_KEYS.MOTORCYCLES, motorcycles);
+    this.persistSet(
+      'motorcycles',
+      newMotorcycle.id,
+      newMotorcycle as unknown as Record<string, unknown>,
+      OperationType.CREATE
+    );
 
     this.setCurrentUser(newUser);
     return { user: newUser, motorcycle: newMotorcycle };
@@ -292,7 +883,7 @@ class WorkshopService {
 
   // Admin User Management: Add new user (teknisi, kasir, admin, owner, customer)
   public addUser(userData: {
-    role: 'owner' | 'admin' | 'teknisi' | 'kasir' | 'customer';
+    role: UserRole;
     name: string;
     phone: string;
     email: string;
@@ -302,17 +893,24 @@ class WorkshopService {
     avatar?: string;
   }): User {
     const users = this.getUsers();
-    const existing = users.find((u) => u.email.toLowerCase() === userData.email.toLowerCase());
+    const existing = users.find(
+      (u) => u.email.toLowerCase() === userData.email.toLowerCase()
+    );
     if (existing) {
       throw new Error(`Email "${userData.email}" sudah terdaftar dalam sistem.`);
     }
 
     const defaultAvatars: Record<string, string> = {
-      teknisi: 'https://images.unsplash.com/photo-1560250097-0b93528c311a?w=150&auto=format&fit=crop&q=80',
-      kasir: 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=150&auto=format&fit=crop&q=80',
-      admin: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80',
-      owner: 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=150&auto=format&fit=crop&q=80',
-      customer: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&auto=format&fit=crop&q=80',
+      teknisi:
+        'https://images.unsplash.com/photo-1560250097-0b93528c311a?w=150&auto=format&fit=crop&q=80',
+      kasir:
+        'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=150&auto=format&fit=crop&q=80',
+      admin:
+        'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80',
+      owner:
+        'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=150&auto=format&fit=crop&q=80',
+      customer:
+        'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&auto=format&fit=crop&q=80',
     };
 
     const newUser: User = {
@@ -321,15 +919,22 @@ class WorkshopService {
       name: userData.name.trim(),
       phone: userData.phone.trim(),
       email: userData.email.trim(),
-      password: userData.password || 'pbh123',
-      specialization: userData.specialization || (userData.role === 'teknisi' ? 'Mekanik Servis Motor' : userData.role === 'kasir' ? 'Kasir Billing' : ''),
+      specialization:
+        userData.specialization ||
+        (userData.role === 'teknisi'
+          ? 'Mekanik Servis Motor'
+          : userData.role === 'kasir'
+          ? 'Kasir Billing'
+          : ''),
       address: userData.address || 'Jakarta',
-      avatar: userData.avatar || defaultAvatars[userData.role] || defaultAvatars.customer,
+      avatar:
+        userData.avatar || defaultAvatars[userData.role] || defaultAvatars.customer,
       createdAt: new Date().toISOString(),
     };
 
     users.push(newUser);
     this.set(STORAGE_KEYS.USERS, users);
+    this.persistSet('users', newUser.id, stripPasswordFromUser(newUser), OperationType.CREATE);
     return newUser;
   }
 
@@ -338,10 +943,46 @@ class WorkshopService {
     const idx = users.findIndex((u) => u.id === id);
     if (idx === -1) return null;
 
-    users[idx] = { ...users[idx], ...updates };
-    this.set(STORAGE_KEYS.USERS, users);
+    const allowedKeys = [
+      'name',
+      'phone',
+      'role',
+      'specialization',
+      'address',
+      'avatar',
+      'uid',
+    ] as const;
+    const safeUpdates: Record<string, unknown> = {};
+    for (const key of allowedKeys) {
+      if (updates[key] !== undefined) {
+        safeUpdates[key] = updates[key];
+      }
+    }
 
-    // If current active user was updated, sync it
+    users[idx] = { ...users[idx], ...safeUpdates } as User;
+    this.set(STORAGE_KEYS.USERS, users);
+    this.persistUpdate('users', id, safeUpdates);
+
+    // Sync /staff/{uid} role grant if this user has a Firebase UID
+    const targetUid = users[idx].uid || (id.startsWith('usr-') ? undefined : id);
+    if (updates.role !== undefined && targetUid) {
+      if (updates.role === 'customer') {
+        this.persistDelete('staff', targetUid);
+      } else {
+        this.persistSet(
+          'staff',
+          targetUid,
+          {
+            uid: targetUid,
+            email: users[idx].email,
+            role: updates.role,
+            createdAt: users[idx].createdAt || new Date().toISOString(),
+          },
+          OperationType.WRITE
+        );
+      }
+    }
+
     const active = this.getCurrentUser();
     if (active && active.id === id) {
       this.setCurrentUser(users[idx]);
@@ -352,9 +993,15 @@ class WorkshopService {
 
   public deleteUser(id: string): boolean {
     const users = this.getUsers();
+    const target = users.find((u) => u.id === id);
     const filtered = users.filter((u) => u.id !== id);
     if (filtered.length !== users.length) {
       this.set(STORAGE_KEYS.USERS, filtered);
+      this.persistDelete('users', id);
+      const targetUid = target?.uid || (id.startsWith('usr-') ? undefined : id);
+      if (targetUid && targetUid !== auth.currentUser?.uid) {
+        this.persistDelete('staff', targetUid);
+      }
       return true;
     }
     return false;
@@ -362,7 +1009,7 @@ class WorkshopService {
 
   // --- MOTORCYCLES ---
   public getMotorcycles(): Motorcycle[] {
-    return this.get<Motorcycle[]>(STORAGE_KEYS.MOTORCYCLES, INITIAL_MOTORCYCLES);
+    return this.get<Motorcycle[]>(STORAGE_KEYS.MOTORCYCLES, []);
   }
 
   public getMotorcyclesByUserId(userId: string): Motorcycle[] {
@@ -382,6 +1029,12 @@ class WorkshopService {
     };
     list.push(newMoto);
     this.set(STORAGE_KEYS.MOTORCYCLES, list);
+    this.persistSet(
+      'motorcycles',
+      newMoto.id,
+      newMoto as unknown as Record<string, unknown>,
+      OperationType.CREATE
+    );
     return newMoto;
   }
 
@@ -391,12 +1044,13 @@ class WorkshopService {
     if (index !== -1) {
       list[index].currentKm = newKm;
       this.set(STORAGE_KEYS.MOTORCYCLES, list);
+      this.persistUpdate('motorcycles', id, { currentKm: newKm });
     }
   }
 
   // --- BOOKINGS ---
   public getBookings(): Booking[] {
-    return this.get<Booking[]>(STORAGE_KEYS.BOOKINGS, INITIAL_BOOKINGS);
+    return this.get<Booking[]>(STORAGE_KEYS.BOOKINGS, []);
   }
 
   public getBookingsByUserId(userId: string): Booking[] {
@@ -425,7 +1079,7 @@ class WorkshopService {
       userId: data.userId,
       motorcycleId: data.motorcycleId,
       serviceType: data.serviceType,
-      complaint: data.complaint,
+      complaint: data.complaint.trim(),
       scheduledDate: data.scheduledDate,
       scheduledTime: data.scheduledTime,
       status: 'pending',
@@ -434,6 +1088,25 @@ class WorkshopService {
 
     bookings.unshift(newBooking);
     this.set(STORAGE_KEYS.BOOKINGS, bookings);
+
+    const motoInFlight = this.inFlightWrites.get(`motorcycles/${data.motorcycleId}`);
+    if (motoInFlight && auth.currentUser) {
+      const path = `bookings/${newBooking.id}`;
+      this.trackWrite(
+        path,
+        motoInFlight
+          .then(() => setDoc(doc(db, 'bookings', newBooking.id), cleanForFirestore(newBooking)))
+          .catch((err) => handleFirestoreError(err, OperationType.CREATE, path))
+      );
+    } else {
+      this.persistSet(
+        'bookings',
+        newBooking.id,
+        newBooking as unknown as Record<string, unknown>,
+        OperationType.CREATE
+      );
+    }
+
     return newBooking;
   }
 
@@ -451,15 +1124,28 @@ class WorkshopService {
     const idx = bookings.findIndex((b) => b.id === bookingId);
     if (idx === -1) return null;
 
+    const updates: Record<string, unknown> = { status };
     bookings[idx].status = status;
-    if (options?.pitAssigned) bookings[idx].pitAssigned = options.pitAssigned;
-    if (options?.mechanicName) bookings[idx].mechanicName = options.mechanicName;
-    if (options?.adminNote) bookings[idx].adminNote = options.adminNote;
-    if (options?.rejectionReason) bookings[idx].rejectionReason = options.rejectionReason;
+    if (options?.pitAssigned) {
+      bookings[idx].pitAssigned = options.pitAssigned;
+      updates.pitAssigned = options.pitAssigned;
+    }
+    if (options?.mechanicName) {
+      bookings[idx].mechanicName = options.mechanicName;
+      updates.mechanicName = options.mechanicName;
+    }
+    if (options?.adminNote) {
+      bookings[idx].adminNote = options.adminNote;
+      updates.adminNote = options.adminNote;
+    }
+    if (options?.rejectionReason) {
+      bookings[idx].rejectionReason = options.rejectionReason;
+      updates.rejectionReason = options.rejectionReason;
+    }
 
     this.set(STORAGE_KEYS.BOOKINGS, bookings);
+    this.persistUpdate('bookings', bookingId, updates);
 
-    // If accepted/confirmed, automatically create or sync a ServiceJob if none exists
     if (status === 'confirmed') {
       const b = bookings[idx];
       const jobs = this.getServiceJobs();
@@ -469,7 +1155,11 @@ class WorkshopService {
           bookingId: b.id,
           userId: b.userId,
           motorcycleId: b.motorcycleId,
-          bayNumber: options?.pitAssigned?.includes('1') ? 1 : options?.pitAssigned?.includes('2') ? 2 : 3,
+          bayNumber: options?.pitAssigned?.includes('1')
+            ? 1
+            : options?.pitAssigned?.includes('2')
+            ? 2
+            : 3,
           mechanicName: options?.mechanicName || 'Mekanik Bertugas',
           serviceFee: 75000,
           notes: b.complaint,
@@ -482,7 +1172,7 @@ class WorkshopService {
 
   // --- SERVICE JOBS (WORKSHOP REALTIME PROGRESS) ---
   public getServiceJobs(): ServiceJob[] {
-    return this.get<ServiceJob[]>(STORAGE_KEYS.JOBS, INITIAL_SERVICE_JOBS);
+    return this.get<ServiceJob[]>(STORAGE_KEYS.JOBS, []);
   }
 
   public getJobById(id: string): ServiceJob | undefined {
@@ -511,7 +1201,7 @@ class WorkshopService {
     const jobs = this.getServiceJobs();
     const newJob: ServiceJob = {
       id: `job-${Date.now()}`,
-      bookingId: params.bookingId,
+      ...(params.bookingId ? { bookingId: params.bookingId } : {}),
       userId: params.userId,
       motorcycleId: params.motorcycleId,
       currentStatus: 'Menunggu Antrean',
@@ -528,7 +1218,7 @@ class WorkshopService {
       totalCost: params.serviceFee || 75000,
       mechanicNotes: params.notes || '',
       bayNumber: params.bayNumber || 1,
-      mechanicName: params.mechanicName || 'Mekanik MotoCare',
+      mechanicName: params.mechanicName || 'Mekanik PBHTech',
       estimatedCompletionTime: '2 Jam',
       isPaid: false,
       startedAt: new Date().toISOString(),
@@ -536,6 +1226,12 @@ class WorkshopService {
 
     jobs.unshift(newJob);
     this.set(STORAGE_KEYS.JOBS, jobs);
+    this.persistSet(
+      'serviceJobs',
+      newJob.id,
+      newJob as unknown as Record<string, unknown>,
+      OperationType.CREATE
+    );
     return newJob;
   }
 
@@ -558,27 +1254,44 @@ class WorkshopService {
       updatedBy,
     });
 
+    const updates: Record<string, unknown> = {
+      currentStatus: job.currentStatus,
+      statusHistory: job.statusHistory,
+    };
+
     if (newStatus === 'Selesai' || newStatus === 'Bisa Diambil') {
       job.completedAt = new Date().toISOString();
-      // Update motorcycle last service date
+      updates.completedAt = job.completedAt;
+
       const moto = this.getMotorcycleById(job.motorcycleId);
       if (moto) {
-        moto.lastServiceDate = new Date().toISOString().split('T')[0];
-        moto.lastServiceKm = moto.currentKm;
+        const lastServiceDate = new Date().toISOString().split('T')[0];
+        const lastServiceKm = moto.currentKm;
+        moto.lastServiceDate = lastServiceDate;
+        moto.lastServiceKm = lastServiceKm;
         const motos = this.getMotorcycles();
         const mIdx = motos.findIndex((m) => m.id === moto.id);
         if (mIdx !== -1) {
           motos[mIdx] = moto;
           this.set(STORAGE_KEYS.MOTORCYCLES, motos);
+          this.persistUpdate('motorcycles', moto.id, {
+            lastServiceDate,
+            lastServiceKm,
+          });
         }
       }
     }
 
     this.set(STORAGE_KEYS.JOBS, jobs);
+    this.persistUpdate('serviceJobs', jobId, updates);
     return job;
   }
 
-  public addPartToJob(jobId: string, partId: string, quantity: number = 1): ServiceJob | null {
+  public addPartToJob(
+    jobId: string,
+    partId: string,
+    quantity: number = 1
+  ): ServiceJob | null {
     const jobs = this.getServiceJobs();
     const jIdx = jobs.findIndex((j) => j.id === jobId);
     if (jIdx === -1) return null;
@@ -592,11 +1305,10 @@ class WorkshopService {
       throw new Error(`Stok ${part.name} tidak mencukupi (sisa ${part.stock})`);
     }
 
-    // Deduct stock
     part.stock -= quantity;
     this.set(STORAGE_KEYS.SPAREPARTS, spareparts);
+    this.persistUpdate('spareparts', part.id, { stock: part.stock });
 
-    // Add to job parts
     const job = jobs[jIdx];
     const existingPartIdx = job.partsUsed.findIndex((p) => p.partId === partId);
     if (existingPartIdx !== -1) {
@@ -610,11 +1322,17 @@ class WorkshopService {
       });
     }
 
-    // Recalculate total
-    const partsTotal = job.partsUsed.reduce((sum, p) => sum + p.price * p.quantity, 0);
+    const partsTotal = job.partsUsed.reduce(
+      (sum, p) => sum + p.price * p.quantity,
+      0
+    );
     job.totalCost = job.serviceFee + partsTotal;
 
     this.set(STORAGE_KEYS.JOBS, jobs);
+    this.persistUpdate('serviceJobs', jobId, {
+      partsUsed: job.partsUsed,
+      totalCost: job.totalCost,
+    });
     return job;
   }
 
@@ -628,19 +1346,26 @@ class WorkshopService {
     if (partIdx === -1) return job;
 
     const removed = job.partsUsed[partIdx];
-    // Return stock
     const spareparts = this.getSpareparts();
     const sp = spareparts.find((p) => p.id === partId);
     if (sp) {
       sp.stock += removed.quantity;
       this.set(STORAGE_KEYS.SPAREPARTS, spareparts);
+      this.persistUpdate('spareparts', sp.id, { stock: sp.stock });
     }
 
     job.partsUsed.splice(partIdx, 1);
-    const partsTotal = job.partsUsed.reduce((sum, p) => sum + p.price * p.quantity, 0);
+    const partsTotal = job.partsUsed.reduce(
+      (sum, p) => sum + p.price * p.quantity,
+      0
+    );
     job.totalCost = job.serviceFee + partsTotal;
 
     this.set(STORAGE_KEYS.JOBS, jobs);
+    this.persistUpdate('serviceJobs', jobId, {
+      partsUsed: job.partsUsed,
+      totalCost: job.totalCost,
+    });
     return job;
   }
 
@@ -660,20 +1385,41 @@ class WorkshopService {
     if (idx === -1) return null;
 
     const job = jobs[idx];
-    if (details.mechanicNotes !== undefined) job.mechanicNotes = details.mechanicNotes;
+    const updates: Record<string, unknown> = {};
+
+    if (details.mechanicNotes !== undefined) {
+      job.mechanicNotes = details.mechanicNotes;
+      updates.mechanicNotes = details.mechanicNotes;
+    }
     if (details.serviceFee !== undefined) {
       job.serviceFee = details.serviceFee;
-      const partsTotal = job.partsUsed.reduce((sum, p) => sum + p.price * p.quantity, 0);
+      const partsTotal = job.partsUsed.reduce(
+        (sum, p) => sum + p.price * p.quantity,
+        0
+      );
       job.totalCost = job.serviceFee + partsTotal;
+      updates.serviceFee = job.serviceFee;
+      updates.totalCost = job.totalCost;
     }
     if (details.estimatedCompletionTime !== undefined) {
       job.estimatedCompletionTime = details.estimatedCompletionTime;
+      updates.estimatedCompletionTime = details.estimatedCompletionTime;
     }
-    if (details.bayNumber !== undefined) job.bayNumber = details.bayNumber;
-    if (details.isPaid !== undefined) job.isPaid = details.isPaid;
-    if (details.paymentMethod !== undefined) job.paymentMethod = details.paymentMethod;
+    if (details.bayNumber !== undefined) {
+      job.bayNumber = details.bayNumber;
+      updates.bayNumber = details.bayNumber;
+    }
+    if (details.isPaid !== undefined) {
+      job.isPaid = details.isPaid;
+      updates.isPaid = details.isPaid;
+    }
+    if (details.paymentMethod !== undefined) {
+      job.paymentMethod = details.paymentMethod;
+      updates.paymentMethod = details.paymentMethod;
+    }
 
     this.set(STORAGE_KEYS.JOBS, jobs);
+    this.persistUpdate('serviceJobs', jobId, updates);
     return job;
   }
 
@@ -697,31 +1443,50 @@ class WorkshopService {
     if (params.notes) job.mechanicNotes = params.notes;
     if (params.serviceFee !== undefined) {
       job.serviceFee = params.serviceFee;
-      const partsTotal = job.partsUsed.reduce((sum, p) => sum + p.price * p.quantity, 0);
+      const partsTotal = job.partsUsed.reduce(
+        (sum, p) => sum + p.price * p.quantity,
+        0
+      );
       job.totalCost = job.serviceFee + partsTotal;
     }
 
     job.statusHistory.push({
       status: 'Selesai',
       timestamp: new Date().toISOString(),
-      note: params.notes || `Pengerjaan servis telah diselesaikan oleh Teknisi ${params.mechanicName} dan dikirim ke Kasir untuk billing pembayaran`,
+      note:
+        params.notes ||
+        `Pengerjaan servis telah diselesaikan oleh Teknisi ${params.mechanicName} dan dikirim ke Kasir untuk billing pembayaran`,
       updatedBy: `Teknisi ${params.mechanicName}`,
     });
 
-    // Update motorcycle last service info
     const moto = this.getMotorcycleById(job.motorcycleId);
     if (moto) {
-      moto.lastServiceDate = new Date().toISOString().split('T')[0];
-      moto.lastServiceKm = moto.currentKm;
+      const lastServiceDate = new Date().toISOString().split('T')[0];
+      const lastServiceKm = moto.currentKm;
+      moto.lastServiceDate = lastServiceDate;
+      moto.lastServiceKm = lastServiceKm;
       const motos = this.getMotorcycles();
       const mIdx = motos.findIndex((m) => m.id === moto.id);
       if (mIdx !== -1) {
         motos[mIdx] = moto;
         this.set(STORAGE_KEYS.MOTORCYCLES, motos);
+        this.persistUpdate('motorcycles', moto.id, {
+          lastServiceDate,
+          lastServiceKm,
+        });
       }
     }
 
     this.set(STORAGE_KEYS.JOBS, jobs);
+    this.persistUpdate('serviceJobs', jobId, {
+      currentStatus: job.currentStatus,
+      completedAt: job.completedAt,
+      mechanicName: job.mechanicName,
+      mechanicNotes: job.mechanicNotes,
+      serviceFee: job.serviceFee,
+      totalCost: job.totalCost,
+      statusHistory: job.statusHistory,
+    });
     return job;
   }
 
@@ -762,6 +1527,18 @@ class WorkshopService {
     });
 
     this.set(STORAGE_KEYS.JOBS, jobs);
+    this.persistUpdate('serviceJobs', jobId, {
+      isPaid: job.isPaid,
+      paymentMethod: job.paymentMethod,
+      cashierName: job.cashierName,
+      ...(job.cashierId ? { cashierId: job.cashierId } : {}),
+      paidAt: job.paidAt,
+      discount: job.discount,
+      totalCost: job.totalCost,
+      currentStatus: job.currentStatus,
+      invoiceNumber: job.invoiceNumber,
+      statusHistory: job.statusHistory,
+    });
     return job;
   }
 
@@ -784,11 +1561,25 @@ class WorkshopService {
     const oldStatus = job.currentStatus;
     job.currentStatus = params.status;
 
-    if (params.mechanicNotes !== undefined) job.mechanicNotes = params.mechanicNotes;
-    if (params.bayNumber !== undefined) job.bayNumber = params.bayNumber;
-    if (params.mechanicName !== undefined) job.mechanicName = params.mechanicName;
+    const updates: Record<string, unknown> = {
+      currentStatus: params.status,
+    };
+
+    if (params.mechanicNotes !== undefined) {
+      job.mechanicNotes = params.mechanicNotes;
+      updates.mechanicNotes = params.mechanicNotes;
+    }
+    if (params.bayNumber !== undefined) {
+      job.bayNumber = params.bayNumber;
+      updates.bayNumber = params.bayNumber;
+    }
+    if (params.mechanicName !== undefined) {
+      job.mechanicName = params.mechanicName;
+      updates.mechanicName = params.mechanicName;
+    }
     if (params.estimatedCompletionTime !== undefined) {
       job.estimatedCompletionTime = params.estimatedCompletionTime;
+      updates.estimatedCompletionTime = params.estimatedCompletionTime;
     }
 
     if (oldStatus !== params.status) {
@@ -798,24 +1589,33 @@ class WorkshopService {
         note: params.mechanicNotes || `Status pengerjaan diubah menjadi ${params.status}`,
         updatedBy: params.mechanicName || 'Teknisi Pit',
       });
+      updates.statusHistory = job.statusHistory;
     }
 
     if (params.status === 'Selesai') {
       job.completedAt = new Date().toISOString();
+      updates.completedAt = job.completedAt;
       const moto = this.getMotorcycleById(job.motorcycleId);
       if (moto) {
-        moto.lastServiceDate = new Date().toISOString().split('T')[0];
-        moto.lastServiceKm = moto.currentKm;
+        const lastServiceDate = new Date().toISOString().split('T')[0];
+        const lastServiceKm = moto.currentKm;
+        moto.lastServiceDate = lastServiceDate;
+        moto.lastServiceKm = lastServiceKm;
         const motos = this.getMotorcycles();
         const mIdx = motos.findIndex((m) => m.id === moto.id);
         if (mIdx !== -1) {
           motos[mIdx] = moto;
           this.set(STORAGE_KEYS.MOTORCYCLES, motos);
+          this.persistUpdate('motorcycles', moto.id, {
+            lastServiceDate,
+            lastServiceKm,
+          });
         }
       }
     }
 
     this.set(STORAGE_KEYS.JOBS, jobs);
+    this.persistUpdate('serviceJobs', jobId, updates);
     return job;
   }
 
@@ -832,6 +1632,12 @@ class WorkshopService {
     };
     list.unshift(newPart);
     this.set(STORAGE_KEYS.SPAREPARTS, list);
+    this.persistSet(
+      'spareparts',
+      newPart.id,
+      newPart as unknown as Record<string, unknown>,
+      OperationType.CREATE
+    );
     return newPart;
   }
 
@@ -840,8 +1646,28 @@ class WorkshopService {
     const idx = list.findIndex((p) => p.id === id);
     if (idx === -1) return null;
 
-    list[idx] = { ...list[idx], ...updates };
+    const allowedKeys = [
+      'sku',
+      'name',
+      'category',
+      'compatibleModels',
+      'price',
+      'stock',
+      'minStock',
+      'imageUrl',
+      'description',
+      'brand',
+    ] as const;
+    const safeUpdates: Record<string, unknown> = {};
+    for (const key of allowedKeys) {
+      if (updates[key] !== undefined) {
+        safeUpdates[key] = updates[key];
+      }
+    }
+
+    list[idx] = { ...list[idx], ...safeUpdates } as Sparepart;
     this.set(STORAGE_KEYS.SPAREPARTS, list);
+    this.persistUpdate('spareparts', id, safeUpdates);
     return list[idx];
   }
 
@@ -853,6 +1679,7 @@ class WorkshopService {
     const newStock = Math.max(0, list[idx].stock + delta);
     list[idx].stock = newStock;
     this.set(STORAGE_KEYS.SPAREPARTS, list);
+    this.persistUpdate('spareparts', id, { stock: newStock });
     return list[idx];
   }
 
@@ -861,13 +1688,13 @@ class WorkshopService {
     const filtered = list.filter((p) => p.id !== id);
     if (filtered.length !== list.length) {
       this.set(STORAGE_KEYS.SPAREPARTS, filtered);
+      this.persistDelete('spareparts', id);
       return true;
     }
     return false;
   }
 
   // --- SERVICE REMINDER CALCULATION ---
-  // Menghitung tanggal dan kilometer pengingat service (standar pabrikan motor: tiap 2.500 km atau 3 bulan)
   public calculateRemindersForUser(userId: string): ServiceReminder[] {
     const motorcycles = this.getMotorcyclesByUserId(userId);
     const reminders: ServiceReminder[] = [];
@@ -885,7 +1712,6 @@ class WorkshopService {
         lastDate.setMonth(now.getMonth() - 2);
       }
 
-      // 3 months interval
       const dueDate = new Date(lastDate);
       dueDate.setMonth(dueDate.getMonth() + 3);
 
@@ -916,5 +1742,4 @@ class WorkshopService {
 }
 
 export const workshopService = new WorkshopService();
-// Auto initialize on import
 workshopService.init();

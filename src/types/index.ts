@@ -16,6 +16,7 @@ export type BookingStatus =
 
 export interface User {
   id: string;
+  uid?: string;
   role: UserRole;
   name: string;
   phone: string;

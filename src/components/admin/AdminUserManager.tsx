@@ -53,6 +53,7 @@ export const AdminUserManager: React.FC<AdminUserManagerProps> = ({
   const [editingUser, setEditingUser] = useState<User | null>(null);
   const [editName, setEditName] = useState('');
   const [editPhone, setEditPhone] = useState('');
+  const [editRole, setEditRole] = useState<UserRole>('customer');
   const [editSpecialization, setEditSpecialization] = useState('');
   const [editAddress, setEditAddress] = useState('');
 
@@ -143,6 +144,7 @@ export const AdminUserManager: React.FC<AdminUserManagerProps> = ({
     setEditingUser(user);
     setEditName(user.name);
     setEditPhone(user.phone);
+    setEditRole(user.role);
     setEditSpecialization(user.specialization || '');
     setEditAddress(user.address || '');
     setFormError(null);
@@ -156,6 +158,7 @@ export const AdminUserManager: React.FC<AdminUserManagerProps> = ({
       workshopService.updateUser(editingUser.id, {
         name: editName,
         phone: editPhone,
+        role: editRole,
         specialization: editSpecialization,
         address: editAddress,
       });
@@ -780,11 +783,25 @@ export const AdminUserManager: React.FC<AdminUserManagerProps> = ({
                 <label className="block text-xs font-semibold text-zinc-700 mb-1">Nomor WhatsApp / HP</label>
                 <input
                   type="text"
-                  required
                   value={editPhone}
                   onChange={(e) => setEditPhone(e.target.value)}
                   className="w-full px-3.5 py-2 rounded-xl border border-zinc-200 text-xs focus:ring-1 focus:ring-zinc-900"
                 />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">Peran / Role Akun</label>
+                <select
+                  value={editRole}
+                  onChange={(e) => setEditRole(e.target.value as UserRole)}
+                  className="w-full px-3.5 py-2 rounded-xl border border-zinc-200 text-xs focus:ring-1 focus:ring-zinc-900 bg-white"
+                >
+                  <option value="customer">Pelanggan</option>
+                  <option value="teknisi">Teknisi Pit</option>
+                  <option value="kasir">Kasir</option>
+                  <option value="admin">Admin</option>
+                  <option value="owner">Owner</option>
+                </select>
               </div>
 
               <div>
