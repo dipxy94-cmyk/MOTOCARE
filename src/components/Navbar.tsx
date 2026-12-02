@@ -16,6 +16,7 @@ import {
   BarChart3,
   Receipt,
   Globe,
+  RotateCcw,
 } from 'lucide-react';
 import { User, UserRole } from '../types';
 
@@ -25,6 +26,8 @@ interface NavbarProps {
   onSelectTab: (tab: string) => void;
   onOpenAuth: (mode?: 'login' | 'register', purpose?: 'booking' | 'general') => void;
   onLogout: () => void;
+  onSwitchDemoRole: (role: UserRole) => void;
+  onResetDemo: () => void;
   pendingBookingsCount: number;
   inProgressJobsCount: number;
   dueRemindersCount: number;
@@ -37,6 +40,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   onSelectTab,
   onOpenAuth,
   onLogout,
+  onSwitchDemoRole,
+  onResetDemo,
   pendingBookingsCount,
   inProgressJobsCount,
   dueRemindersCount,
@@ -165,8 +170,51 @@ export const Navbar: React.FC<NavbarProps> = ({
   const navItems = getNavItems();
   const currentBadge = getRoleBadge(role);
 
+  const demoRoles: { role: UserRole; label: string }[] = [
+    { role: 'owner', label: 'Owner' },
+    { role: 'admin', label: 'Admin' },
+    { role: 'teknisi', label: 'Teknisi' },
+    { role: 'kasir', label: 'Kasir' },
+    { role: 'customer', label: 'Pelanggan' },
+  ];
+
   return (
     <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-zinc-200">
+      {/* Demo Role Simulator Bar */}
+      <div className="bg-zinc-900 text-zinc-300 border-b border-zinc-800">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="font-semibold text-zinc-400 mr-1">Demo Akun:</span>
+            {demoRoles.map((item) => {
+              const isSelected = currentUser?.role === item.role;
+              return (
+                <button
+                  key={item.role}
+                  type="button"
+                  onClick={() => onSwitchDemoRole(item.role)}
+                  className={`px-2.5 py-0.5 rounded font-medium transition-colors cursor-pointer ${
+                    isSelected
+                      ? 'bg-white text-zinc-900 font-semibold'
+                      : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700 hover:text-white'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            onClick={onResetDemo}
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 hover:text-white transition-colors cursor-pointer"
+          >
+            <RotateCcw className="w-3 h-3" />
+            <span>Reset Demo</span>
+          </button>
+        </div>
+      </div>
+
       {/* Main Navbar */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex items-center justify-between h-16">

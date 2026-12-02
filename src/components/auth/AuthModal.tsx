@@ -101,11 +101,29 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
   };
 
+  const handleDemoLogin = (demoRole: 'owner' | 'admin' | 'teknisi' | 'kasir' | 'customer') => {
+    setError(null);
+    const user = workshopService.switchDemoRole(demoRole);
+    onSuccess(user);
+    onClose();
+  };
+
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setIsSubmitting(true);
     try {
+      // First check local/demo accounts (owner@pbhtech.id, admin@pbhtech.id, teknisi@pbhtech.id, kasir@pbhtech.id, budi@gmail.com)
+      const localUser = workshopService.login(email, password);
+      if (localUser) {
+        setEmail('');
+        setPassword('');
+        onSuccess(localUser);
+        onClose();
+        return;
+      }
+
+      // Otherwise authenticate with Firebase Auth
       const user = await workshopService.loginWithEmailPassword(email, password);
       setEmail('');
       setPassword('');
@@ -148,6 +166,35 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       onSuccess(result.user);
       onClose();
     } catch (err: unknown) {
+      const code =
+        err && typeof err === 'object' && 'code' in err
+          ? String((err as { code?: unknown }).code || '')
+          : '';
+      if (code === 'auth/operation-not-allowed') {
+        try {
+          const fallbackResult = workshopService.registerCustomer({
+            name: regName,
+            phone: regPhone,
+            email: regEmail,
+            password: regPassword,
+            address: regAddress,
+            motorcycle: {
+              brand: motoBrand,
+              model: motoModel,
+              year: Number(motoYear) || 2023,
+              plateNumber: motoPlate,
+              color: motoColor || 'Standar Pabrik',
+              currentKm: Number(motoKm) || 1000,
+            },
+          });
+          onSuccess(fallbackResult.user);
+          onClose();
+          return;
+        } catch (fallbackErr: unknown) {
+          setError(mapFirebaseAuthError(fallbackErr));
+          return;
+        }
+      }
       setError(mapFirebaseAuthError(err));
     } finally {
       setIsSubmitting(false);
@@ -304,6 +351,34 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   <ArrowRight className="w-4 h-4" />
                 </button>
               </form>
+
+              <div className="pt-3 border-t border-zinc-100 space-y-2">
+                <p className="text-[11px] font-semibold text-zinc-600">
+                  Login Cepat Akun Demo (1 Klik):
+                </p>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                  {[
+                    { role: 'owner' as const, label: 'Owner', cred: 'owner@pbhtech.id / owner' },
+                    { role: 'admin' as const, label: 'Admin', cred: 'admin@pbhtech.id / admin' },
+                    { role: 'teknisi' as const, label: 'Teknisi', cred: 'teknisi@pbhtech.id / tech' },
+                    { role: 'kasir' as const, label: 'Kasir', cred: 'kasir@pbhtech.id / kasir' },
+                    { role: 'customer' as const, label: 'Pelanggan', cred: 'budi@gmail.com / user' },
+                  ].map((demo) => (
+                    <button
+                      key={demo.role}
+                      type="button"
+                      onClick={() => handleDemoLogin(demo.role)}
+                      title={demo.cred}
+                      className="px-2.5 py-2 rounded-lg border border-zinc-200 bg-zinc-50 hover:bg-zinc-900 hover:text-white hover:border-zinc-900 text-left transition-colors cursor-pointer group"
+                    >
+                      <div className="text-[11px] font-bold">{demo.label}</div>
+                      <div className="text-[10px] text-zinc-500 group-hover:text-zinc-300 truncate">
+                        {demo.cred.split(' / ')[0]}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
 
               <p className="text-center text-[11px] text-zinc-500 pt-2 border-t border-zinc-100">
                 Belum punya akun pelanggan?{' '}

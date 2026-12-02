@@ -177,31 +177,75 @@ class WorkshopService {
     return this.isAuthReady;
   }
 
-  // Initialize local cache defaults
-  public init(): void {
-    if (!localStorage.getItem(STORAGE_KEYS.SPAREPARTS)) {
+  // Ensure local demo data is populated when not signed into a Firebase user
+  private ensureLocalDemoData(): void {
+    if (!localStorage.getItem(STORAGE_KEYS.USERS) || this.get<User[]>(STORAGE_KEYS.USERS, []).length === 0) {
+      this.set(STORAGE_KEYS.USERS, INITIAL_USERS);
+    }
+    if (!localStorage.getItem(STORAGE_KEYS.MOTORCYCLES) || this.get<Motorcycle[]>(STORAGE_KEYS.MOTORCYCLES, []).length === 0) {
+      this.set(STORAGE_KEYS.MOTORCYCLES, INITIAL_MOTORCYCLES);
+    }
+    if (!localStorage.getItem(STORAGE_KEYS.SPAREPARTS) || this.get<Sparepart[]>(STORAGE_KEYS.SPAREPARTS, []).length === 0) {
       this.set(STORAGE_KEYS.SPAREPARTS, INITIAL_SPAREPARTS);
+    }
+    if (!localStorage.getItem(STORAGE_KEYS.BOOKINGS) || this.get<Booking[]>(STORAGE_KEYS.BOOKINGS, []).length === 0) {
+      this.set(STORAGE_KEYS.BOOKINGS, INITIAL_BOOKINGS);
+    }
+    if (!localStorage.getItem(STORAGE_KEYS.JOBS) || this.get<ServiceJob[]>(STORAGE_KEYS.JOBS, []).length === 0) {
+      this.set(STORAGE_KEYS.JOBS, INITIAL_SERVICE_JOBS);
     }
     if (!localStorage.getItem(STORAGE_KEYS.QUEUE_LIMIT)) {
       this.set(STORAGE_KEYS.QUEUE_LIMIT, 5);
     }
-    if (!localStorage.getItem(STORAGE_KEYS.USERS)) {
-      this.set(STORAGE_KEYS.USERS, []);
-    }
-    if (!localStorage.getItem(STORAGE_KEYS.MOTORCYCLES)) {
-      this.set(STORAGE_KEYS.MOTORCYCLES, []);
-    }
-    if (!localStorage.getItem(STORAGE_KEYS.BOOKINGS)) {
-      this.set(STORAGE_KEYS.BOOKINGS, []);
-    }
-    if (!localStorage.getItem(STORAGE_KEYS.JOBS)) {
-      this.set(STORAGE_KEYS.JOBS, []);
-    }
+    this.ensureTomorrowIsFull();
+  }
 
-    if (!localStorage.getItem('pbhtech_firebase_migration_v1')) {
-      localStorage.removeItem(STORAGE_KEYS.ACTIVE_USER);
-      localStorage.setItem('pbhtech_firebase_migration_v1', 'true');
+  private ensureTomorrowIsFull(): void {
+    const tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    const tomorrowStr = tomorrow.toISOString().split('T')[0];
+
+    const currentBookings = this.getBookings();
+    const activeTomorrow = currentBookings.filter(
+      (b) => b.scheduledDate === tomorrowStr && b.status !== 'cancelled' && b.status !== 'rejected'
+    );
+
+    if (activeTomorrow.length < 5) {
+      const times = ['08:30', '10:00', '11:30', '13:30', '15:00'];
+      const packages = [
+        'Service Berkala & Tune Up Injeksi',
+        'Service Lengkap CVT Matic',
+        'Service Sistem Pengereman & Ban',
+        'Kelistrikan, Lampu & Penggantian Aki',
+        'Ganti Ban & Cek Komstir',
+      ];
+      const custIds = ['usr-cust-1', 'usr-cust-2', 'usr-cust-3', 'usr-cust-1', 'usr-cust-2'];
+      const motoIds = ['moto-1', 'moto-3', 'moto-4', 'moto-2', 'moto-1'];
+
+      for (let i = activeTomorrow.length; i < 5; i++) {
+        currentBookings.push({
+          id: `bkg-full-${tomorrowStr}-${i + 1}`,
+          bookingCode: `PBH-${new Date().getFullYear()}-${String(currentBookings.length + 1).padStart(3, '0')}`,
+          userId: custIds[i % custIds.length],
+          motorcycleId: motoIds[i % motoIds.length],
+          serviceType: packages[i % packages.length],
+          complaint: 'Slot antrean reservasi harian pelanggan.',
+          scheduledDate: tomorrowStr,
+          scheduledTime: times[i],
+          status: 'confirmed',
+          pitAssigned: `Pit ${(i % 3) + 1}`,
+          mechanicName: i % 2 === 0 ? 'Rudi Hartono' : 'Agus Santoso',
+          adminNote: 'Antrean terjadwal penuh.',
+          createdAt: new Date().toISOString(),
+        });
+      }
+      this.set(STORAGE_KEYS.BOOKINGS, currentBookings);
     }
+  }
+
+  // Initialize local cache defaults
+  public init(): void {
+    this.ensureLocalDemoData();
   }
 
   private clearProtectedSubscriptions(): void {
@@ -585,11 +629,7 @@ class WorkshopService {
     this.authUnsub = onAuthStateChanged(auth, async (firebaseUser) => {
       if (!firebaseUser) {
         this.clearProtectedSubscriptions();
-        this.setCurrentUser(null);
-        this.set(STORAGE_KEYS.USERS, []);
-        this.set(STORAGE_KEYS.MOTORCYCLES, []);
-        this.set(STORAGE_KEYS.BOOKINGS, []);
-        this.set(STORAGE_KEYS.JOBS, []);
+        this.ensureLocalDemoData();
         this.isAuthReady = true;
         this.notifyUpdate();
         return;
@@ -622,9 +662,28 @@ class WorkshopService {
   }
 
   public resetAllData(): void {
+    this.set(STORAGE_KEYS.USERS, INITIAL_USERS);
+    this.set(STORAGE_KEYS.MOTORCYCLES, INITIAL_MOTORCYCLES);
     this.set(STORAGE_KEYS.SPAREPARTS, INITIAL_SPAREPARTS);
+    this.set(STORAGE_KEYS.BOOKINGS, INITIAL_BOOKINGS);
+    this.set(STORAGE_KEYS.JOBS, INITIAL_SERVICE_JOBS);
     this.set(STORAGE_KEYS.QUEUE_LIMIT, 5);
+    this.ensureTomorrowIsFull();
     this.notifyUpdate();
+  }
+
+  public switchDemoRole(role: UserRole): User {
+    if (!auth.currentUser) {
+      this.ensureLocalDemoData();
+    }
+    const users = this.getUsers();
+    const targetUser =
+      users.find((u) => u.role === role) ||
+      INITIAL_USERS.find((u) => u.role === role) ||
+      INITIAL_USERS[0];
+    this.setCurrentUser(targetUser);
+    this.notifyUpdate();
+    return targetUser;
   }
 
   // --- DAILY QUEUE LIMIT & DATE CAPACITY ---
@@ -787,11 +846,11 @@ class WorkshopService {
   public async logoutFirebase(): Promise<void> {
     this.clearProtectedSubscriptions();
     this.setCurrentUser(null);
-    this.set(STORAGE_KEYS.USERS, []);
-    this.set(STORAGE_KEYS.MOTORCYCLES, []);
-    this.set(STORAGE_KEYS.BOOKINGS, []);
-    this.set(STORAGE_KEYS.JOBS, []);
-    await signOut(auth);
+    if (auth.currentUser) {
+      await signOut(auth);
+    }
+    this.ensureLocalDemoData();
+    this.notifyUpdate();
   }
 
   public login(
@@ -799,15 +858,28 @@ class WorkshopService {
     password: string,
     expectedRole?: UserRole
   ): User | null {
+    this.ensureLocalDemoData();
     const users = this.getUsers();
     const cleanEmail = email.trim().toLowerCase();
-    const user = users.find((u) => u.email.toLowerCase() === cleanEmail);
+    const user =
+      users.find((u) => u.email.toLowerCase() === cleanEmail) ||
+      INITIAL_USERS.find((u) => u.email.toLowerCase() === cleanEmail);
     if (!user) return null;
-    if (!password) return null;
+
+    const demoMatch = INITIAL_USERS.find(
+      (iu) => iu.email.toLowerCase() === cleanEmail
+    );
+    const expectedPassword = user.password ?? demoMatch?.password;
+
+    if (!password || !expectedPassword || expectedPassword !== password) {
+      return null;
+    }
+
     if (expectedRole && user.role !== expectedRole) {
       throw new Error(`Akun ini terdaftar sebagai ${user.role}.`);
     }
     this.setCurrentUser(user);
+    this.notifyUpdate();
     return user;
   }
 

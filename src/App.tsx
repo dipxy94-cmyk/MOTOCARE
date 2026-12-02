@@ -211,6 +211,16 @@ export default function App() {
           setIsAuthOpen(true);
         }}
         onLogout={handleLogout}
+        onSwitchDemoRole={(role) => {
+          const switched = workshopService.switchDemoRole(role);
+          setCurrentUser(switched);
+          setActiveTab('dashboard');
+          refreshAll();
+        }}
+        onResetDemo={() => {
+          workshopService.resetAllData();
+          refreshAll();
+        }}
         pendingBookingsCount={pendingBookingsCount}
         inProgressJobsCount={inProgressJobsCount}
         dueRemindersCount={dueRemindersCount}
